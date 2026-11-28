@@ -240,9 +240,12 @@ export function getTeamRejoinToken(
 }
 
 // The songs of a new game come from exactly one source: genres (and decades),
-// or the host's pasted list (docs/api-contracts.md section 2.2).
+// the host's pasted list, or the artists the host picked (their keys from
+// list_pickable_artists; docs/api-contracts.md section 2.2).
 export type CreateGameBody =
-  { selected_genres: string[]; selected_decades: number[] } | { setlist: { text: string } };
+  | { selected_genres: string[]; selected_decades: number[] }
+  | { setlist: { text: string } }
+  | { artists: { names: string[] } };
 
 export function createGame(
   body: CreateGameBody,

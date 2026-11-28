@@ -76,6 +76,28 @@ export interface SongPoolCell {
   song_count: number;
 }
 
+// The create page's Pick artists tab (migration 062, docs/api-contracts.md
+// sections 3.5 and 3.6). Names, kinds and other spellings only: no song count.
+export type ArtistKind = "he" | "en" | "film";
+
+// One row of list_pickable_artists(). `key` is what POST /games takes in
+// artists.names and artist_pick_status takes in p_keys.
+export interface PickableArtist {
+  key: string;
+  name: string;
+  kind: ArtistKind;
+  aliases: string[]; // lower case, sorted; [] when none
+}
+
+// artist_pick_status(): ready, a coarse level (0 to levels), and the rule's
+// fewest artists, so the page can say "Pick at least {minArtists} artists".
+export interface ArtistPickStatus {
+  ready: boolean;
+  level: number;
+  levels: number;
+  minArtists: number;
+}
+
 // The `buzz_in` RPC return row.
 export interface BuzzResult {
   locked: boolean;
@@ -135,7 +157,8 @@ export interface CreateGameResponse {
   started_at: string;
   expires_at: string;
   manager_token: string;
-  // A game from a pasted list: the matcher's counts. Null for a genre game.
+  // A game from a pasted list: the matcher's counts. Null for a genre game
+  // and for an artist game.
   setlist?: SetlistSummary | null;
 }
 

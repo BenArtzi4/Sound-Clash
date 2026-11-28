@@ -262,6 +262,28 @@ describe("api - public routes", () => {
     expect(JSON.parse(init.body as string)).toEqual({ setlist: { text: "Queen - A\nFrozen" } });
   });
 
+  it("createGame sends an {artists} body unchanged", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(201, {
+        game_code: "ABCDEF",
+        status: "waiting",
+        selected_genres: [],
+        selected_decades: [],
+        started_at: "2026-05-05T12:00:00Z",
+        expires_at: "2026-05-05T16:00:00Z",
+        manager_token: "11111111-1111-1111-1111-111111111111",
+        setlist: null,
+      }),
+    );
+    const res = await createGame({ artists: { names: ["zed band", "נוב"] } });
+    expect(res.game_code).toBe("ABCDEF");
+    expect(res.setlist).toBeNull();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:8000/games");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ artists: { names: ["zed band", "נוב"] } });
+  });
+
   it("checkSetlist POSTs only {text} to /setlists/check, with the create timeout", async () => {
     const answer = {
       lines_total: 2,
