@@ -422,6 +422,25 @@ describe("ArtistPanel", () => {
     expect(document.activeElement).toBe(search());
   });
 
+  it("moves the focus to the search box only when the last chip goes by the keyboard", async () => {
+    const user = userEvent.setup();
+    const chip = () => screen.getByRole("button", { name: "Remove Artist 01" });
+    renderPanel({ chosen: ["artist-01"] });
+
+    // A tap on the only chip (a pointer click, detail 1): the search box does
+    // not take the focus, so a phone does not open its keyboard.
+    await user.click(chip());
+    expect(screen.getByTestId("artist-chosen")).toHaveTextContent(EMPTY_CHOSEN);
+    expect(document.activeElement).not.toBe(search());
+
+    // Enter on it (a click with detail 0): the search box.
+    fireEvent.click(box("Artist 01"));
+    chip().focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("artist-chosen")).toHaveTextContent(EMPTY_CHOSEN);
+    expect(document.activeElement).toBe(search());
+  });
+
   it("puts dir=auto on every name", () => {
     renderPanel({ chosen: ["nov"] });
     for (const tile of tiles()) {
