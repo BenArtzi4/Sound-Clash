@@ -157,7 +157,8 @@ Playwright with multi-browser-context. Runs against a dedicated `Sound-Clash-Pre
 | `host_recovery.spec.ts` | host wipes localStorage → locked out; the backup host link (`#mt=<token>`) re-authenticates, scrubs the fragment, re-persists the token, and the recovered console starts a round |
 | `mobile_team.spec.ts` | iPhone viewport; buzzer reachable + tappable |
 | `custom_setlist.spec.ts` | a game from a pasted list: My own list, Check my list, Create; the console's "Your songs" line round by round and after a reload; the host's songs first, then one more by the same artist (finds or creates "E2E Extra Song" through the admin API, deleted only after a passing run), then a list game's "no more songs" toast |
-| `host_page_layout.spec.ts` | the top of the Host page at 320 x 568: the fixed line and the switch labels on one line, genre tiles in two columns, Quick start's arrows and fades, a tap on a mix that does not move its row, and a reload on `/manager/create/list` |
+| `host_page_layout.spec.ts` | the top of the Host page at 320 x 568: the fixed line and the three switch labels on one line, genre tiles in two columns, Quick start's arrows and fades, a tap on a mix that does not move its row, and a reload on `/manager/create/list` |
+| `pick_artists.spec.ts` | a game from chosen artists: the Pick artists tab opened from its own address, ticked up to ready with the sound bars and the bottom bar's lines at each step, the ticks kept across a change to Genres and back, then Create and round 1 from the 60 made-up songs with "Your songs: 59 of 60 left"; at 320 px, a long name wraps and is never cut, 30 chosen artists stay in one sliding row, and the end of the list is above the bottom bar (finds or creates its made-up artists and songs through the admin API, deleted only after a passing run) |
 
 Multi-browser matrix: chromium + firefox + webkit. Each spec must pass in all three.
 
