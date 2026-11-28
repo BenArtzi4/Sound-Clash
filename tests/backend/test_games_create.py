@@ -942,13 +942,29 @@ async def test_choice_shrinks_between_status_and_save(
     await _assert_no_game(db)
 
 
+async def test_choice_that_empties_inside_the_save_is_a_400(
+    client, db, fake_supabase, monkeypatch
+) -> None:
+    await _seed_artist_catalog(db)
+    # As when every chosen song is flagged or deleted inside the save:
+    # save_game_setlist, called by save_game_artists, raises setlist_empty.
+    _fail_rpc(monkeypatch, fake_supabase, "save_game_artists", "22023", "setlist_empty")
+
+    resp = await _create_from_artists(client, list(READY_ARTISTS))
+
+    assert resp.status_code == 400
+    assert resp.json() == ARTISTS_NOT_ENOUGH
+    await _assert_no_game(db)
+
+
 @pytest.mark.parametrize(
     ("code", "message", "status", "error"),
     [
         pytest.param("XX000", "connection reset", 500, "internal_error", id="dropped"),
         pytest.param("P0002", "game_not_found", 404, "not_found", id="game-gone"),
-        # Only artists_not_enough is the host's 400; another 22023 is not.
-        pytest.param("22023", "setlist_empty", 500, "internal_error", id="other-22023"),
+        # Only artists_not_enough and setlist_empty are the host's 400; another
+        # 22023 is not.
+        pytest.param("22023", "too_many_artists", 500, "internal_error", id="other-22023"),
     ],
 )
 async def test_failed_artist_pool_save_removes_the_game(

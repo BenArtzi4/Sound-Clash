@@ -618,7 +618,7 @@ This call must complete in <100ms (RTT to Supabase). Fan-out to other clients vi
 
 ### 3.2 `POST /rest/v1/rpc/song_pool_counts`
 
-The create page's song count (migration 052, issue #375). No arguments, no token: `supabase.rpc("song_pool_counts")`, called once per session from `frontend/src/lib/api.ts::loadSongPool`.
+The counts behind the create page's empty-mix and small-mix warnings (migration 052, issue #375). No arguments, no token: `supabase.rpc("song_pool_counts")`, called once per session from `frontend/src/lib/api.ts::loadSongPool`.
 
 **Response 200**: the playable catalog grouped by decade and genre set, about a hundred rows:
 ```json
@@ -629,7 +629,7 @@ The create page's song count (migration 052, issue #375). No arguments, no token
 ]
 ```
 
-The page sums `song_count` over the rows whose `decade` is one of the picked decades (any, when none is picked; `null` matches none) and whose `genre_ids` include a picked genre (`frontend/src/lib/songPool.ts`). It shows the sum as "N songs in this mix" and disables **Create game** at 0. On any error (for example `PGRST202` before migration 052 is applied) the page shows no count and blocks nothing. `POST /games` itself does not check the pool.
+The page sums `song_count` over the rows whose `decade` is one of the picked decades (any, when none is picked; `null` matches none) and whose `genre_ids` include a picked genre (`frontend/src/lib/songPool.ts`). It never shows the sum (the maintainer, 2026-11-28): at 0 the bottom bar says "No songs in this mix. Try more genres or years." and **Create game** is off; below 20 songs it says "Only a few songs in this mix."; from 20 songs on the line is empty. On any error (for example `PGRST202` before migration 052 is applied) the page warns of nothing and blocks nothing. `POST /games` itself does not check the pool.
 
 ### 3.3 `POST /rest/v1/rpc/game_setlist`
 
@@ -671,7 +671,7 @@ One round's song, for the host console's score panel (after a refresh) and the T
 
 ### 3.5 `POST /rest/v1/rpc/list_pickable_artists`
 
-The Pick artists tab's list of names (migration 062, `rpc-functions.md §3o`). No arguments, no token: `supabase.rpc("list_pickable_artists")`, from the create page's Pick artists tab (plan PR 2, not built yet).
+The Pick artists tab's list of names (migration 062, `rpc-functions.md §3o`). No arguments, no token: `supabase.rpc("list_pickable_artists")`, from the Host page's Pick artists tab through `loadPickableArtists()` in `frontend/src/lib/artists.ts`, which reads it in pages of 1,000 the first time the tab opens and keeps the names in memory for the life of the page (no browser storage).
 
 **Response 200**: one row per artist the host can tick. Every pickable name is in the list (the server does not cut it), most songs first, then `name` in byte order:
 ```json
@@ -689,7 +689,7 @@ The Pick artists tab's list of names (migration 062, `rpc-functions.md §3o`). N
 
 ### 3.6 `POST /rest/v1/rpc/artist_pick_status`
 
-The Pick artists tab's ready sign for a choice (migration 062, `rpc-functions.md §3p`). No token: `supabase.rpc("artist_pick_status", { p_keys })`, from the create page's Pick artists tab as the host ticks (plan PR 2, not built yet). `POST /games` asks it too before it creates an artist game (§2.2).
+The Pick artists tab's ready sign for a choice (migration 062, `rpc-functions.md §3p`). No token: `supabase.rpc("artist_pick_status", { p_keys })`, from the Host page's Pick artists tab through `fetchArtistPickStatus()` in `frontend/src/lib/artists.ts` (`hooks/useArtistPickStatus.ts`): once when the tab first opens, then 150 ms after the host's last tick; only the newest answer is shown, and Create game stays off until it is in. `POST /games` asks it too before it creates an artist game (§2.2).
 
 **Body**:
 ```json

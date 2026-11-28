@@ -44,6 +44,8 @@ describe("countSongsInMix", () => {
   });
 });
 
+// The Genres tab shows no song count (the maintainer, 2026-11-28): it only
+// warns when a mix has no songs or only a few.
 describe("describeMix", () => {
   it("names an empty mix as a problem", () => {
     expect(describeMix(0)).toEqual({
@@ -52,27 +54,27 @@ describe("describeMix", () => {
     });
   });
 
-  it("warns below a game's worth of songs", () => {
-    expect(describeMix(1)).toEqual({
-      text: "Only 1 song in this mix, enough for 1 round.",
-      tone: "small",
-    });
-    expect(describeMix(SMALL_MIX - 1).tone).toBe("small");
+  it("warns below a game's worth of songs, with no number", () => {
+    const fewSongs = { text: "Only a few songs in this mix.", tone: "small" };
+    expect(describeMix(1)).toEqual(fewSongs);
+    expect(describeMix(3)).toEqual(fewSongs);
+    expect(describeMix(SMALL_MIX - 1)).toEqual(fewSongs);
   });
 
-  it("states the count, with a thousands separator", () => {
-    expect(describeMix(SMALL_MIX)).toEqual({ text: "20 songs in this mix", tone: "ok" });
-    expect(describeMix(1715).text).toBe("1,715 songs in this mix");
+  it("says nothing about a mix big enough for a game", () => {
+    expect(describeMix(SMALL_MIX)).toEqual({ text: "", tone: "ok" });
+    expect(describeMix(1715)).toEqual({ text: "", tone: "ok" });
+    expect(describeMix(61, "mix")).toEqual(describeMix(61));
   });
 });
 
-// A game from a pasted list (Task 10, Ruling AE): the same counts, said of the game.
+// A game from a pasted list (Task 10, Ruling AE): the counts, said of the game.
+// My own list keeps its numbers.
 describe("describeMix for a game", () => {
-  it("states the songs in the game, and leaves the mix wording as it was", () => {
+  it("states the songs in the game", () => {
     expect(describeMix(61, "game")).toEqual({ text: "61 songs in this game", tone: "ok" });
     expect(describeMix(1715, "game").text).toBe("1,715 songs in this game");
-    expect(describeMix(61).text).toBe("61 songs in this mix");
-    expect(describeMix(61, "mix")).toEqual(describeMix(61));
+    expect(describeMix(SMALL_MIX, "game")).toEqual({ text: "20 songs in this game", tone: "ok" });
   });
 
   it("says when no song of the list can play", () => {

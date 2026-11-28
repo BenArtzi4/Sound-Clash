@@ -54,6 +54,7 @@ const STATIC_VIEWS = new Set([
   "/display",
   "/manager/create",
   "/manager/create/list",
+  "/manager/create/artists",
   "/admin/songs",
   ...seo.pages.map((p) => p.path),
 ]);
@@ -177,7 +178,7 @@ export function trackTeamJoined(codeInUrl: boolean): void {
 /**
  * Whether this browser created a game before (a retention signal that needs
  * no account), and remember that it now has. Undefined when storage is
- * blocked. Shared by genre games and list games.
+ * blocked. Shared by genre, list and artist games.
  */
 function markHosted(): boolean | undefined {
   try {
@@ -207,6 +208,19 @@ export function trackSetlistGameCreated(listSongs: number, poolSize: number): vo
     source: "list",
     list_songs: listSongs,
     pool_size: poolSize,
+    returning: markHosted(),
+  });
+}
+
+/**
+ * A game was created from artists the host picked: the same event, with
+ * `source: "artists"` and the number of artists. No pool size and no song
+ * count: the Pick artists tab never shows one. Never throws.
+ */
+export function trackArtistGameCreated(artistCount: number): void {
+  trackEvent("game_created", {
+    source: "artists",
+    artists_count: artistCount,
     returning: markHosted(),
   });
 }

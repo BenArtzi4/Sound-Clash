@@ -77,6 +77,12 @@ describe("applyRouteHead", () => {
     expect(pageFor("/manager/create/nope")).toBeUndefined();
   });
 
+  it("gives Pick artists the Host page's head", () => {
+    expect(MUSIC_SOURCE_TABS.map((t) => t.to)).toContain("/manager/create/artists");
+    expect(pageFor("/manager/create/artists")).toBe(pageFor("/manager/create"));
+    expect(pageFor("/manager/create/artists/more")).toBeUndefined();
+  });
+
   it.each(["/team/ABCDEF", "/join/ABCDEF", "/manager/game/ABCDEF", "/admin/songs", "/nope"])(
     "gives %s the brand title and the home page's head",
     (path) => {

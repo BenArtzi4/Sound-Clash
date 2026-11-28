@@ -189,20 +189,23 @@ def _save_or_delete_game(
     function: str,
     params: dict[str, Any],
     refusal: SetlistError,
+    refused: frozenset[str],
 ) -> None:
     """Call the RPC that saves the game's song pool, or delete the game and
     raise.
 
-    The RPC's own refusal, ``refusal.code`` with SQLSTATE 22023, is raised as
-    ``refusal`` (a 400 the host has a message for). Any other failure is
-    mapped as every database error is (usually a 500).
+    A refusal the path accepts, SQLSTATE 22023 with one of the messages in
+    ``refused``, is raised as ``refusal`` (a 400 the host has a message for).
+    Any other failure, another 22023 message too, is mapped as every database
+    error is (usually a 500).
     """
     try:
         with mapped_postgrest_errors():
             client.rpc(function, params).execute()
     except DomainError as err:
         _delete_game_quietly(client, code)
-        if sqlstate_and_message(err.__cause__) == ("22023", refusal.code):
+        sqlstate, message = sqlstate_and_message(err.__cause__)
+        if sqlstate == "22023" and message in refused:
             raise refusal from err
         raise
 
@@ -225,7 +228,9 @@ def _save_pool_blocking(
         "p_list_total": list_total,
     }
     refusal = SetlistError("setlist_empty", SETLIST_EMPTY_MESSAGE)
-    _save_or_delete_game(client, code, "save_game_setlist", params, refusal)
+    _save_or_delete_game(
+        client, code, "save_game_setlist", params, refusal, frozenset({"setlist_empty"})
+    )
 
 
 def _artists_ready_blocking(client: SupabaseClientLike, names: list[str]) -> bool:
@@ -246,12 +251,16 @@ def _save_artists_blocking(client: SupabaseClientLike, code: str, names: list[st
     ``save_game_artists`` checks the rule again before it writes, and once
     more on the pool as saved. So a choice that shrank since the status was
     read (a song flagged or deleted in between, or during the save itself) is
-    refused as ``artists_not_enough`` (22023) with no pool row kept: the same
-    400 as a small choice.
+    refused with no pool row kept: as ``artists_not_enough`` (22023), or, when
+    it shrank to nothing inside the save, as ``setlist_empty`` (22023) from
+    ``save_game_setlist``. Both are the same 400 ``artists_not_enough`` as a
+    small choice. Any other failure, another 22023 message too, is mapped as
+    every database error is (usually a 500).
     """
     params = {"p_game_code": code, "p_keys": names}
     refusal = SetlistError("artists_not_enough", ARTISTS_NOT_ENOUGH_MESSAGE)
-    _save_or_delete_game(client, code, "save_game_artists", params, refusal)
+    refused = frozenset({"artists_not_enough", "setlist_empty"})
+    _save_or_delete_game(client, code, "save_game_artists", params, refusal, refused)
 
 
 def _error_reason(exc: Exception) -> str:

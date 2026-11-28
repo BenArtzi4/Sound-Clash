@@ -476,6 +476,31 @@
   color: var(--negative-text);
 }
 
+/* Pick artists' bar (host-music-choices section 9): a row of the sound bars
+   and the status line, and under them, on a row of its own, the smaller
+   second line (components/ArtistReadyLine). Centred on a phone, at the right
+   between Cancel and Create on a wider screen. It keeps its row while it is
+   empty (its chunk not in yet), so the bar does not jump when the sign
+   arrives. */
+.artistBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 10px;
+  min-height: 30px;
+}
+
+.artistBar:empty {
+  position: static;
+}
+
+/* Pick artists when the names could not load: Try again keeps its own width
+   at the start of the line, not stretched across the box. */
+.loadFailed {
+  align-items: flex-start;
+}
+
 /* The agreement line (YouTube API policy III.A.2): its own full-width line
    under Cancel and Create game, inside the sticky bar so it is on screen
    whenever the button is. */
@@ -497,6 +522,9 @@
     order: 0;
     flex: 1 1 0;
     text-align: right;
+  }
+  .artistBar {
+    justify-content: flex-end;
   }
   .agree {
     text-align: right;

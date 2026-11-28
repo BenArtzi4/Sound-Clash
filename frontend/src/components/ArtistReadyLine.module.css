@@ -1,0 +1,43 @@
+/* Pick artists' status line and second line, beside the sound bars in the
+   Host page's bottom bar. The page's line around them is the flex row
+   (.artistBar in ManagerCreateGamePage.module.css), so the second line takes
+   a row of its own under the other two. Site tokens only; colours and
+   opacity/transform change, nothing else. */
+.line {
+  min-width: 0;
+  transition: color var(--dur-state) var(--ease-move);
+}
+
+.line[data-ready="true"] {
+  color: var(--bone);
+}
+
+.gameReady {
+  font-weight: 700;
+  color: var(--positive);
+}
+
+/* The second line comes in from 4 px lower, 200 ms after the game turns ready
+   (@starting-style, no keyframes). The global reduced-motion rule shortens a
+   transition but keeps its delay, so the transition is off here then. */
+.hint {
+  flex: 1 0 100%;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  transition:
+    opacity var(--dur-state) var(--ease-arrive) 200ms,
+    transform var(--dur-state) var(--ease-arrive) 200ms;
+}
+
+@starting-style {
+  .hint {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hint {
+    transition: none;
+  }
+}

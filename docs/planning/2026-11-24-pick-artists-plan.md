@@ -38,7 +38,7 @@
 2. **Status answers arrive late or in the wrong order** (a slow phone network, fast ticking). Expected: only the newest answer is shown, and Create is off until the newest answer is in. Test: Task 4 step 1.
 3. **Names with odd text:** one artist whose name holds `&` or a comma, a duet, a Hebrew name with `״`, a key that is not in the catalog. Expected: a whole name stays whole, a duet's song counts once, an unknown key is ignored. Tests: Task 1 step 1.
 4. **The host opens `/manager/create/artists` directly, reloads it, or changes tab and comes back.** Expected: no 404, and the chosen artists are still ticked after a tab change. Tests: Task 6 step 1, Task 7 step 1.
-5. **A 320 px phone with long names and 30 chosen artists.** Expected: names go onto two lines and none is cut, the chosen row slides, and the bottom bar covers neither the last tiles nor `Show 20 more` at the end of the list. Test: Task 7 step 1.
+5. **A 320 px phone with long names and 30 chosen artists.** Expected: names go onto two lines and none is cut, the chosen row slides, and the bottom bar covers neither the last tiles nor `Show more` at the end of the list. Test: Task 7 step 1.
 
 ## File Map
 
@@ -51,7 +51,7 @@
 | `frontend/src/lib/artists.ts` | Types, loading the names, asking the status, the search filter |
 | `frontend/src/hooks/useArtistPickStatus.ts` | Asks the status after each change; drops late answers |
 | `frontend/src/components/ReadySign.tsx` | The sound bars |
-| `frontend/src/components/ArtistPanel.tsx` | The third tab: search, language chips, chosen row, tiles, `Show 20 more` |
+| `frontend/src/components/ArtistPanel.tsx` | The third tab: search, language chips, chosen row, tiles, `Show more` |
 | `frontend/src/pages/ManagerCreateGamePage.tsx` | The third tab, the bottom bar's text, the create call |
 | `tests/e2e/pick_artists.spec.ts` | One artist game from the tab to round 1, and the 320 px layout |
 
@@ -107,7 +107,7 @@ async def test_list_skips_unavailable_songs(db)                 # an artist whos
 async def test_list_kinds(db)                                   # film: every song in soundtracks; he: a Hebrew key; en: the rest
 async def test_list_name_is_the_most_common_spelling(db)        # 'Zed Band' twice, 'ZED BAND' once -> 'Zed Band'
 async def test_list_carries_aliases(db)                         # artist_aliases('zed band alt', 'zed band') -> aliases == ['zed band alt']
-async def test_duet_counts_for_both_artists(db)                 # 'Zed Band & Ann Lee' is listed under both keys
+async def test_duet_counts_for_both_artists(db)                 # 'Zed Band & Nia Quillfeather' is listed under both keys
 async def test_whole_name_is_one_artist(db):                    # Review Focus 3
     # a song by 'Salt, Pepper & Co': three keys without a row; with artist_whole_names('salt, pepper & co'): one key, name 'Salt, Pepper & Co'
 async def test_shown_pieces_agree_with_artist_keys(db):         # for every seeded credit: {lower(shown)} == set(artist_keys)
@@ -221,7 +221,7 @@ export function useArtistPickStatus(keys: readonly string[]): { status: ArtistPi
 export type CreateGameBody = /* the two shapes of phase 1 */ | { artists: { names: string[] } };
 ```
 
-`filterArtists` keeps the order of the list. It trims and lower-cases the query; an artist matches when its name holds the query, or when one of its aliases does (then `viaAlias` is that alias). An empty query matches every artist.
+`filterArtists` keeps the order of the list. It trims and lower-cases the query; an artist matches when its name holds the query, or when one of its aliases does (then `viaAlias` is that alias). An empty query matches every artist. Added on 2026-11-28 (the guide's check of PR 2): the name, then an alias, also matches loosely, by its letters and digits only, without the words `and` and `&`, when the query has 2 or more of them (`zeds band` finds `Zed's Band`, `salt lamp and co` finds `Salt, Lamp & Co`).
 
 `useArtistPickStatus` asks 150 ms after the last change of `keys`, and once at the start with no keys (the answer carries `minArtists`). From a change until its answer, `pending` is true and `status` is the last answer. An answer to an older question is dropped. A failed call sets `failed` and keeps `status`; the next change asks again.
 
@@ -232,7 +232,7 @@ export type CreateGameBody = /* the two shapes of phase 1 */ | { artists: { name
 ```ts
 // artists.test.ts
 it("finds an artist by a part of the name, in any letter case")
-it("finds a Hebrew artist by a Latin alias and says which alias")     // viaAlias === "omer adam"
+it("finds a Hebrew artist by a Latin alias and says which alias")     // viaAlias === "nov band"
 it("filters by kind and keeps the order of the list")
 it("maps the database rows to PickableArtist")                        // artist_key -> key
 // useArtistPickStatus.test.ts (fake timers)
@@ -292,14 +292,16 @@ export function trackArtistGameCreated(artistCount: number): void;   // funnel.t
 
 **The page.** `MUSIC_SOURCE_TABS` gains `{ id: "artists", label: "Pick artists", to: "/manager/create/artists" }`, so the switch has three parts. `_redirects` gains the exact line `/manager/create/artists   /spa-shell   200`, and `STATIC_VIEWS` gains the address. The page owns `chosen`, so the ticks stay when the host changes tab. The panel is loaded with `React.lazy` and its chunk is fetched when the page is idle; the names are loaded when the tab first opens. `Create game` is enabled only when `status?.ready && !pending && !busy`. Submit sends `createGame({ artists: { names: chosen } })`; a 400 with `artists_not_enough` shows the toast `Pick more artists to start.`
 
+Changed by the maintainer on 2026-11-28: no total number of artists is shown, and the Genres tab shows no song count.
+
 **The panel, top to bottom:**
 
 1. **Search box.** It stays at the top of the screen while the list scrolls. It always looks in all names, whatever chip is on.
 2. **Language chips**, one row: `All`, `עברית`, `English`, `Films & TV`. One is on at a time.
 3. **Chosen artists**: one sliding row of chips, the newest first; a tap removes one (`aria-label="Remove {name}"`). Empty: `No artists yet. Tap a name to add it.`
-4. **Count line**: `Showing 20 of 873 names`; with a search: `{n} results in all 873 names` (`1 result`). These are numbers of names, never of songs.
+4. **No count line**: no number of names, with or without a search.
 5. **Tiles**, two in a line, built as the genre tiles are (a `label` with a hidden checkbox, a tick box and the name; `dir="auto"` on the name). A long name goes onto two lines. When a search matched through an alias, the alias is under the name in small text. A tile shows no number.
-6. **`Show 20 more ({left} left)`**. The list starts with 20 tiles; a change of chip or search goes back to 20. The ticks stay.
+6. **`Show more`**, which adds 20 tiles. The list starts with 20 tiles; a change of chip or search goes back to 20. The ticks stay.
 7. **Empty search**: `No artist with that name. You can type it in My own list.`, where `My own list` is a link to that tab.
 
 At 200 chosen artists, another tick is refused with the toast `200 artists is the most for one game.`
@@ -318,15 +320,16 @@ At 200 chosen artists, another tick is refused with the toast `200 artists is th
 
 The second line enters with `@starting-style` (opacity 0 and 4 px lower, `--dur-state`, `--ease-arrive`, after 200 ms). Nothing on this tab shows a song count.
 
-Other copy: search placeholder `Search {total} artists`. How to Play, new FAQ entry: Q `Can I choose the artists?` A `Yes. On the Host page choose Pick artists and tick the artists you want. When the bars turn green, the game is ready. It plays songs by those artists only.` `CHANGELOG.md`, under Added: hosts can build a game from artists they pick.
+Other copy: search placeholder `Search artists`. How to Play, new FAQ entry: Q `Can I choose the artists?` A `Yes. On the Host page choose Pick artists and tick the artists you want. When the bars turn green, the game is ready. It plays songs by those artists only.` `CHANGELOG.md`, under Added: hosts can build a game from artists they pick.
 
-Test ids: `music-source-artists`, `artist-search`, `artist-filter-{all|he|en|film}`, `artist-chosen`, `artist-count`, `artist-tile`, `artist-more`, `ready-sign`, `ready-hint`.
+Test ids: `music-source-artists`, `artist-search`, `artist-filter-{all|he|en|film}`, `artist-chosen`, `artist-tile`, `artist-more`, `ready-sign`, `ready-hint`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
 // ArtistPanel.test.tsx
-it("shows 20 tiles and the count line, then 20 more")
+it("shows 20 tiles, then 20 more for each Show more")
+it("shows no number of names anywhere")
 it("shows no song count anywhere")                                    // no text matches /\d+ songs?/
 it("ticks and unticks an artist, and lists the chosen ones newest first")
 it("keeps the ticks when the chip or the search changes")
@@ -380,7 +383,7 @@ test("a game from chosen artists", async () => {
 test("the tab on a 320 px phone", async () => {                         // Review Focus 5
   // viewport 320 x 568; a made-up artist with a 40-letter name is on a tile: two lines, scrollWidth <= clientWidth
   // tick 30 artists: the chosen row has one line and scrolls
-  // scroll to the end: "Show 20 more" (or the last tile) is fully above the bottom bar
+  // scroll to the end: "Show more" (or the last tile) is fully above the bottom bar
 });
 ```
 

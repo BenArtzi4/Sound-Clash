@@ -1,10 +1,19 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../lib/funnel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/funnel")>()),
   trackSetlistGameCreated: vi.fn(),
+  trackArtistGameCreated: vi.fn(),
+}));
+
+// Pick artists' two reads (migration 062); the search and the limits are real.
+vi.mock("../lib/artists", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/artists")>()),
+  loadPickableArtists: vi.fn(),
+  fetchArtistPickStatus: vi.fn(),
 }));
 
 vi.mock("../lib/preloadError", async (importOriginal) => {
@@ -44,10 +53,16 @@ import {
   loadSongPool,
 } from "../lib/api";
 import { ToastProvider } from "../context/ToastContext";
-import { trackSetlistGameCreated } from "../lib/funnel";
+import { fetchArtistPickStatus, loadPickableArtists } from "../lib/artists";
+import { trackArtistGameCreated, trackSetlistGameCreated } from "../lib/funnel";
 import { getManagerToken } from "../lib/managerToken";
 import { prefetchQuietly } from "../lib/preloadError";
-import type { CreateGameResponse, SetlistCheckResponse } from "../lib/types";
+import type {
+  ArtistPickStatus,
+  CreateGameResponse,
+  PickableArtist,
+  SetlistCheckResponse,
+} from "../lib/types";
 import { ManagerCreateGamePage } from "./ManagerCreateGamePage";
 
 beforeEach(() => {
@@ -56,9 +71,12 @@ beforeEach(() => {
   vi.mocked(createGame).mockReset();
   vi.mocked(checkSetlist).mockReset();
   vi.mocked(trackSetlistGameCreated).mockClear();
+  vi.mocked(trackArtistGameCreated).mockClear();
   vi.mocked(getHealth).mockClear();
   vi.mocked(loadSongPool).mockReset();
   vi.mocked(loadSongPool).mockResolvedValue(null);
+  vi.mocked(loadPickableArtists).mockReset();
+  vi.mocked(fetchArtistPickStatus).mockReset();
 });
 
 afterEach(() => {
@@ -412,7 +430,7 @@ describe("ManagerCreateGamePage", () => {
     });
   });
 
-  describe("song count for the mix (issue #375)", () => {
+  describe("the mix's warnings (issue #375)", () => {
     const CATALOG = [
       { id: "g-hh", name: "Hip-Hop", slug: "hip-hop" },
       { id: "g-pop", name: "Pop", slug: "pop" },
@@ -445,25 +463,29 @@ describe("ManagerCreateGamePage", () => {
       expect(line).toHaveAttribute("role", "status");
     });
 
-    it("counts the mix live as genres and decades change", async () => {
+    // The bar shows no song count (the maintainer, 2026-11-28): a mix big
+    // enough for a game leaves the line empty, still mounted as a status.
+    it("follows the mix live as genres and decades change, with no number", async () => {
       const line = await renderWithPool();
 
-      fireEvent.click(screen.getByLabelText(/^rock$/i));
-      await waitFor(() => expect(line).toHaveTextContent("303 songs in this mix"));
+      // Hip-Hop alone: 3 songs.
+      fireEvent.click(screen.getByLabelText(/^hip-hop$/i));
+      await waitFor(() => expect(line).toHaveTextContent(/^Only a few songs in this mix\.$/));
+      expect(line.className).toMatch(/mixSmall/);
 
-      // A song in two picked genres counts once; the unknown-year song counts
-      // only while no decade is picked.
-      fireEvent.click(screen.getByLabelText(/^pop$/i));
-      expect(line).toHaveTextContent("344 songs in this mix");
-
-      fireEvent.click(screen.getByLabelText(/^90s$/i));
-      expect(line).toHaveTextContent("42 songs in this mix");
-
+      // The 80s: no Hip-Hop song left.
       fireEvent.click(screen.getByLabelText(/^80s$/i));
-      expect(line).toHaveTextContent("343 songs in this mix");
+      expect(line).toHaveTextContent(/^No songs in this mix\. Try more genres or years\.$/);
+      expect(line.className).toMatch(/mixEmpty/);
+
+      // Rock's 80s songs: a whole game, so the line says nothing.
+      fireEvent.click(screen.getByLabelText(/^rock$/i));
+      expect(line).toHaveTextContent(/^$/);
+      expect(line).toHaveAttribute("role", "status");
+      expect(line.className).not.toMatch(/mixSmall|mixEmpty/);
 
       fireEvent.click(screen.getByLabelText(/^any year$/i));
-      expect(line).toHaveTextContent("344 songs in this mix");
+      expect(line).toHaveTextContent(/^$/);
       expect(screen.getByRole("button", { name: /create game/i })).toBeEnabled();
     });
 
@@ -480,20 +502,18 @@ describe("ManagerCreateGamePage", () => {
 
       // Adding a genre with 80s songs fixes it.
       fireEvent.click(screen.getByLabelText(/^rock$/i));
-      expect(line).toHaveTextContent("301 songs in this mix");
+      expect(line).toHaveTextContent(/^$/);
       expect(submit).toBeEnabled();
     });
 
     it("warns when a mix is too small for a whole game", async () => {
       const line = await renderWithPool();
       fireEvent.click(screen.getByLabelText(/^hip-hop$/i));
-      await waitFor(() =>
-        expect(line).toHaveTextContent("Only 3 songs in this mix, enough for 3 rounds."),
-      );
+      await waitFor(() => expect(line).toHaveTextContent(/^Only a few songs in this mix\.$/));
       expect(screen.getByRole("button", { name: /create game/i })).toBeEnabled();
     });
 
-    it("shows no count and blocks nothing when the counts can't load", async () => {
+    it("warns of nothing and blocks nothing when the counts can't load", async () => {
       vi.mocked(listGenres).mockResolvedValueOnce(CATALOG);
       renderPage();
       await waitFor(() => screen.getByText("Rock"));
@@ -675,8 +695,9 @@ describe("ManagerCreateGamePage tabs", () => {
     await screen.findByText("Rock");
     const bar = screen.getByTestId("mix-count");
     expect(bar).toHaveTextContent(/^Pick at least one genre to start\.$/);
+    // 30 songs make a game: the Genres line says nothing (no song count).
     fireEvent.click(screen.getByLabelText(/^rock$/i));
-    await waitFor(() => expect(bar).toHaveTextContent("30 songs in this mix"));
+    await waitFor(() => expect(bar).toHaveTextContent(/^$/));
 
     const input = await openList();
     expect(bar).toHaveTextContent(/^Paste your songs to start\.$/);
@@ -697,9 +718,10 @@ describe("ManagerCreateGamePage tabs", () => {
     await act(async () => answer(CHECKED));
     expect(bar).toHaveTextContent(/^61 songs in this game$/);
 
-    // The genre tab's line is as the host left it.
+    // The genre tab's line is as the host left it: empty again.
     fireEvent.click(screen.getByTestId("music-source-genres"));
-    await waitFor(() => expect(bar).toHaveTextContent("30 songs in this mix"));
+    await screen.findByText("Rock");
+    await waitFor(() => expect(bar).toHaveTextContent(/^$/));
   });
 
   it("warns in the bottom bar when the list makes a small game", async () => {
@@ -861,7 +883,7 @@ describe("ManagerCreateGamePage tabs", () => {
     expect(trackSetlistGameCreated).not.toHaveBeenCalled();
   });
 
-  it("fetches My own list's code when the page is idle", async () => {
+  it("fetches the code of My own list and Pick artists when the page is idle", async () => {
     const idle = vi.fn<(run: () => void) => number>(() => 7);
     const cancel = vi.fn();
     vi.stubGlobal("requestIdleCallback", idle);
@@ -875,15 +897,395 @@ describe("ManagerCreateGamePage tabs", () => {
       expect(prefetchQuietly).not.toHaveBeenCalled();
 
       act(() => idle.mock.calls[0]?.[0]());
-      expect(prefetchQuietly).toHaveBeenCalledTimes(1);
-      const load = vi.mocked(prefetchQuietly).mock.calls[0]?.[0];
-      await expect(load?.()).resolves.toHaveProperty("SetlistPanel");
+      expect(prefetchQuietly).toHaveBeenCalledTimes(2);
+      const [list, artists] = vi.mocked(prefetchQuietly).mock.calls.map(([load]) => load);
+      await expect(list?.()).resolves.toHaveProperty("SetlistPanel");
+      // One chunk for the panel and its part of the bottom bar.
+      await expect(artists?.()).resolves.toHaveProperty("ArtistPanel");
+      await expect(artists?.()).resolves.toHaveProperty("ArtistReadyLine");
+      // Only the code: the names are read when the tab opens.
+      expect(loadPickableArtists).not.toHaveBeenCalled();
 
       unmount();
       expect(cancel).toHaveBeenCalledWith(7);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Pick artists: the third tab. Made-up names only. Nothing on the tab is a
+// song count or a number of names: its numbers count the artists ticked.
+describe("ManagerCreateGamePage Pick artists", () => {
+  const ROCK = { id: "g1", name: "Rock", slug: "rock" };
+  const ARTISTS: PickableArtist[] = Array.from({ length: 12 }, (_, i) => ({
+    key: `fake artist ${i + 1}`,
+    name: `Fake Artist ${i + 1}`,
+    kind: "en",
+    aliases: [],
+  }));
+  // Test data for the rule: at least 5 artists, 4 levels.
+  const MIN = 5;
+  const LEVELS = 4;
+  const GAME: CreateGameResponse = {
+    game_code: "AAAAAA",
+    status: "waiting",
+    selected_genres: [],
+    selected_decades: [],
+    started_at: "2026-11-28T12:00:00Z",
+    expires_at: "2026-11-28T16:00:00Z",
+    manager_token: "artist-token",
+    setlist: null,
+  };
+
+  // What artist_pick_status answers when `readyAt` artists make a game.
+  let readyAt = MIN;
+  function statusFor(keys: readonly string[]): ArtistPickStatus {
+    const n = new Set(keys).size;
+    const ready = n >= readyAt;
+    const level = ready
+      ? LEVELS
+      : n === 0
+        ? 0
+        : Math.min(LEVELS - 1, Math.ceil((LEVELS * n) / readyAt));
+    return { ready, level, levels: LEVELS, minArtists: MIN };
+  }
+
+  beforeEach(() => {
+    readyAt = MIN;
+    vi.mocked(listGenres).mockResolvedValue([ROCK]);
+    vi.mocked(loadPickableArtists).mockResolvedValue(ARTISTS);
+    vi.mocked(fetchArtistPickStatus).mockImplementation((keys) => Promise.resolve(statusFor(keys)));
+  });
+
+  // Holds each status question until the test answers it.
+  function holdAnswers() {
+    const held: Array<() => void> = [];
+    vi.mocked(fetchArtistPickStatus).mockImplementation(
+      (keys) =>
+        new Promise((resolve) => {
+          held.push(() => resolve(statusFor(keys)));
+        }),
+    );
+    return {
+      async answer() {
+        await waitFor(() => expect(held.length).toBeGreaterThan(0));
+        await act(async () => held.shift()?.());
+      },
+    };
+  }
+
+  const bar = () => screen.getByTestId("mix-count");
+  const sign = () => screen.getByTestId("ready-sign");
+  const lit = () => sign().querySelectorAll('[data-lit="true"]').length;
+  const createButton = () => screen.getByRole("button", { name: /create game/i });
+
+  // Ticks Fake Artist `from` and the next ones, `count` in all.
+  function tick(count: number, from = 1) {
+    for (let i = from; i < from + count; i++) {
+      fireEvent.click(screen.getByLabelText(`Fake Artist ${i}`));
+    }
+  }
+
+  async function openArtists(entry = "/manager/create/artists") {
+    renderPage(entry);
+    await screen.findByLabelText("Fake Artist 1");
+  }
+
+  it("opens Pick artists at /manager/create/artists", async () => {
+    await openArtists();
+    expect(screen.getByTestId("music-source-artists")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("music-source-panel")).toHaveAttribute(
+      "aria-labelledby",
+      "music-source-panel-artists",
+    );
+    expect(screen.getByTestId("artist-search")).toBeInTheDocument();
+    expect(screen.getAllByTestId("artist-tile")).toHaveLength(12);
+    expect(screen.queryByText("Release decade")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("setlist-input")).not.toBeInTheDocument();
+    await waitFor(() => expect(bar()).toHaveTextContent(/^Pick at least 5 artists to start\.$/));
+    expect(createButton()).toBeDisabled();
+  });
+
+  it("reads the names and the status only once the tab has opened", async () => {
+    renderPage();
+    await screen.findByText("Rock");
+    fireEvent.click(screen.getByTestId("music-source-list"));
+    await screen.findByTestId("setlist-input");
+    expect(loadPickableArtists).not.toHaveBeenCalled();
+    expect(fetchArtistPickStatus).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("ready-sign")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("music-source-artists"));
+    await screen.findByLabelText("Fake Artist 1");
+    expect(loadPickableArtists).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(fetchArtistPickStatus).toHaveBeenCalledWith([]));
+    expect(await screen.findByTestId("ready-sign")).toBeInTheDocument();
+
+    // Away and back: the names are read once, and the sign is only on the tab.
+    fireEvent.click(screen.getByTestId("music-source-genres"));
+    await screen.findByText("Rock");
+    expect(screen.queryByTestId("ready-sign")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("music-source-artists"));
+    await screen.findByLabelText("Fake Artist 1");
+    expect(loadPickableArtists).toHaveBeenCalledTimes(1);
+    expect(fetchArtistPickStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the chosen artists when the tab changes", async () => {
+    await openArtists();
+    tick(2);
+    fireEvent.click(screen.getByTestId("music-source-genres"));
+    await screen.findByText("Rock");
+    fireEvent.click(screen.getByTestId("music-source-list"));
+    await screen.findByTestId("setlist-input");
+
+    fireEvent.click(screen.getByTestId("music-source-artists"));
+    expect(await screen.findByLabelText("Fake Artist 1")).toBeChecked();
+    expect(screen.getByLabelText("Fake Artist 2")).toBeChecked();
+    expect(screen.getByLabelText("Fake Artist 3")).not.toBeChecked();
+    // The newest first.
+    const chips = within(screen.getByTestId("artist-chosen")).getAllByRole("button");
+    expect(chips.map((chip) => chip.getAttribute("aria-label"))).toEqual([
+      "Remove Fake Artist 2",
+      "Remove Fake Artist 1",
+    ]);
+    await waitFor(() => expect(bar()).toHaveTextContent(/^2 artists · pick at least 5$/));
+  });
+
+  it("shows each line of the bottom bar for its state", async () => {
+    readyAt = 6;
+    let giveNames: (list: PickableArtist[]) => void = () => undefined;
+    vi.mocked(loadPickableArtists).mockReturnValue(
+      new Promise((resolve) => {
+        giveNames = resolve;
+      }),
+    );
+    renderPage("/manager/create/artists");
+
+    // The names are not in yet: the sign with no bar lit, and no words.
+    await waitFor(() => expect(fetchArtistPickStatus).toHaveBeenCalledWith([]));
+    await screen.findByTestId("ready-sign");
+    expect(bar()).toHaveTextContent(/^$/);
+    expect(sign()).toHaveAttribute("data-ready", "false");
+    expect(lit()).toBe(0);
+
+    await act(async () => giveNames(ARTISTS));
+    await waitFor(() => expect(bar()).toHaveTextContent(/^Pick at least 5 artists to start\.$/));
+    expect(lit()).toBe(0);
+
+    tick(1);
+    expect(bar()).toHaveTextContent(/^1 artist · pick at least 5$/);
+    await waitFor(() => expect(lit()).toBe(1));
+
+    tick(2, 2);
+    expect(bar()).toHaveTextContent(/^3 artists · pick at least 5$/);
+
+    // Enough artists, but the newest answer is for fewer: no verdict yet.
+    tick(2, 4);
+    expect(bar()).toHaveTextContent(/^5 artists$/);
+    await waitFor(() => expect(bar()).toHaveTextContent(/^5 artists · add more$/));
+    expect(sign()).toHaveAttribute("data-ready", "false");
+    expect(lit()).toBe(3);
+    expect(screen.queryByTestId("ready-hint")).not.toBeInTheDocument();
+    expect(createButton()).toBeDisabled();
+
+    tick(1, 6);
+    expect(bar()).toHaveTextContent(/^6 artists$/);
+    await waitFor(() => expect(sign()).toHaveAttribute("data-ready", "true"));
+    expect(bar()).toHaveTextContent("6 artists · Game ready");
+    const ready = within(bar()).getByText("Game ready");
+    expect(ready.tagName.toLowerCase()).toBe("b");
+    expect(ready.className).toMatch(/gameReady/);
+    expect(lit()).toBe(4);
+    expect(screen.getByTestId("ready-hint")).toHaveTextContent(
+      /^You can add more\. We recommend 10 or more\.$/,
+    );
+    expect(createButton()).toBeEnabled();
+
+    // The status call fails.
+    vi.mocked(fetchArtistPickStatus).mockRejectedValue(new Error("offline"));
+    fireEvent.click(screen.getByLabelText("Fake Artist 6"));
+    await waitFor(() =>
+      expect(bar()).toHaveTextContent(/^Could not check\. Try again in a moment\.$/),
+    );
+    expect(sign()).toHaveAttribute("data-ready", "false");
+    expect(lit()).toBe(3);
+    expect(screen.queryByTestId("ready-hint")).not.toBeInTheDocument();
+    expect(createButton()).toBeDisabled();
+  });
+
+  it("says so when the first status call fails, and recovers on a later tick", async () => {
+    vi.mocked(fetchArtistPickStatus).mockRejectedValueOnce(new Error("offline"));
+    await openArtists();
+    await waitFor(() =>
+      expect(bar()).toHaveTextContent(/^Could not check\. Try again in a moment\.$/),
+    );
+    expect(sign()).toHaveAttribute("data-ready", "false");
+    expect(lit()).toBe(0);
+    expect(createButton()).toBeDisabled();
+
+    tick(5);
+    await waitFor(() => expect(sign()).toHaveAttribute("data-ready", "true"));
+    expect(bar()).toHaveTextContent("5 artists · Game ready");
+    expect(createButton()).toBeEnabled();
+  });
+
+  it("hides the second line at 10 artists", async () => {
+    await openArtists();
+    tick(9);
+    await waitFor(() => expect(screen.getByTestId("ready-hint")).toBeInTheDocument());
+    expect(bar()).toHaveTextContent("9 artists · Game ready");
+
+    // More artists keep a ready game ready: no wait for the answer.
+    tick(1, 10);
+    expect(bar()).toHaveTextContent(/^10 artists · Game ready$/);
+    expect(screen.queryByTestId("ready-hint")).not.toBeInTheDocument();
+    expect(sign()).toHaveAttribute("data-ready", "true");
+  });
+
+  it("keeps Create off until the newest status is ready", async () => {
+    const status = holdAnswers();
+    await openArtists();
+    await status.answer();
+    await waitFor(() => expect(bar()).toHaveTextContent(/^Pick at least 5 artists to start\.$/));
+
+    tick(5);
+    expect(createButton()).toBeDisabled();
+    await status.answer();
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    expect(bar()).toHaveTextContent("5 artists · Game ready");
+
+    // One more: still ready, but Create waits for the newest answer.
+    tick(1, 6);
+    expect(bar()).toHaveTextContent("6 artists · Game ready");
+    expect(createButton()).toBeDisabled();
+    await status.answer();
+    await waitFor(() => expect(createButton()).toBeEnabled());
+
+    // One less: a ready answer for more artists says nothing about fewer, so
+    // the bars are not green until the answer.
+    fireEvent.click(screen.getByLabelText("Fake Artist 6"));
+    expect(bar()).toHaveTextContent(/^5 artists$/);
+    expect(sign()).toHaveAttribute("data-ready", "false");
+    expect(lit()).toBe(3);
+    expect(createButton()).toBeDisabled();
+    fireEvent.click(createButton());
+    expect(createGame).not.toHaveBeenCalled();
+    await status.answer();
+    await waitFor(() => expect(sign()).toHaveAttribute("data-ready", "true"));
+    expect(createButton()).toBeEnabled();
+  });
+
+  it("creates a game from the chosen artists", async () => {
+    vi.mocked(createGame).mockResolvedValueOnce(GAME);
+    await openArtists("/manager/create/artists?test=1");
+    tick(5);
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    fireEvent.click(createButton());
+    await waitFor(() => expect(screen.getByText("game console")).toBeInTheDocument(), {
+      timeout: 5000,
+    });
+    expect(createGame).toHaveBeenCalledWith(
+      { artists: { names: ARTISTS.slice(0, 5).map((a) => a.key) } },
+      { testRun: true },
+    );
+    expect(getManagerToken("AAAAAA")).toBe("artist-token");
+    expect(trackArtistGameCreated).toHaveBeenCalledWith(5);
+    expect(trackSetlistGameCreated).not.toHaveBeenCalled();
+    expect(screen.getByText("Game AAAAAA created")).toBeInTheDocument();
+  });
+
+  it("says to pick more when the server refuses the choice", async () => {
+    const message = "Pick more artists to start.";
+    vi.mocked(createGame).mockRejectedValueOnce(new ApiError("artists_not_enough", message, 400));
+    await openArtists();
+    tick(5);
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    const asked = vi.mocked(fetchArtistPickStatus).mock.calls.length;
+
+    fireEvent.click(createButton());
+    // The server's message, unchanged.
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/manager\/create\/artists$/);
+    expect(trackArtistGameCreated).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Fake Artist 5")).toBeChecked();
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    // The status is not asked again: the next tick asks.
+    expect(fetchArtistPickStatus).toHaveBeenCalledTimes(asked);
+  });
+
+  it("says when the names could not load, and reads them again on Try again", async () => {
+    vi.mocked(loadPickableArtists)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(ARTISTS);
+    renderPage("/manager/create/artists");
+    const failed = await screen.findByTestId("artist-load-failed");
+    expect(failed).toHaveTextContent("Could not load the artists.");
+    // Said to a screen reader too, as soon as it shows.
+    expect(failed).toHaveAttribute("role", "alert");
+    expect(screen.queryByTestId("artist-search")).not.toBeInTheDocument();
+    expect(createButton()).toBeDisabled();
+
+    const retry = screen.getByTestId("artist-retry");
+    expect(retry).toHaveTextContent(/^Try again$/);
+    fireEvent.click(retry);
+    expect(await screen.findByLabelText("Fake Artist 1")).toBeInTheDocument();
+    expect(loadPickableArtists).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("artist-load-failed")).not.toBeInTheDocument();
+  });
+
+  // Chromium and Firefox submit a form on Enter in a checkbox or a radio, so
+  // a stray Enter on a tile or a chip would create a game once Create is on.
+  it("creates no game on Enter in a tile, a chip or the search box", async () => {
+    const user = userEvent.setup();
+    await openArtists();
+    tick(5);
+    await waitFor(() => expect(createButton()).toBeEnabled());
+
+    // Focused, not ticked: Create stays on.
+    act(() => screen.getByLabelText("Fake Artist 6").focus());
+    await user.keyboard("{Enter}");
+    expect(createButton()).toBeEnabled();
+    act(() => screen.getByTestId("artist-filter-en").querySelector("input")?.focus());
+    await user.keyboard("{Enter}");
+    await user.type(screen.getByTestId("artist-search"), "Fake{Enter}");
+    expect(createButton()).toBeEnabled();
+    expect(createGame).not.toHaveBeenCalled();
+
+    // Create game still creates.
+    vi.mocked(createGame).mockRejectedValueOnce(new Error("boom"));
+    await user.click(createButton());
+    expect(createGame).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers My own list, with the address's query, when a search finds nothing", async () => {
+    await openArtists("/manager/create/artists?test=1");
+    fireEvent.change(screen.getByTestId("artist-search"), { target: { value: "Qwxyz" } });
+    const link = screen.getByRole("link", { name: "My own list" });
+    expect(link).toHaveAttribute("href", "/manager/create/list?test=1");
+    fireEvent.click(link);
+    expect(await screen.findByTestId("setlist-input")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/manager\/create\/list\?test=1$/);
+  });
+
+  it("shows no song count anywhere on the tab", async () => {
+    // Every text and every attribute value that reads like "12 songs".
+    const counts = () => {
+      const found = [document.body.textContent ?? ""];
+      for (const el of document.body.querySelectorAll("*")) {
+        for (const attr of el.attributes) found.push(attr.value);
+      }
+      return found.filter((text) => /\d+\s*songs?/i.test(text));
+    };
+    await openArtists();
+    await waitFor(() => expect(bar()).toHaveTextContent(/^Pick at least/));
+    expect(counts()).toEqual([]);
+    tick(3);
+    expect(counts()).toEqual([]);
+    tick(3, 4);
+    await waitFor(() => expect(sign()).toHaveAttribute("data-ready", "true"));
+    expect(counts()).toEqual([]);
   });
 });
 

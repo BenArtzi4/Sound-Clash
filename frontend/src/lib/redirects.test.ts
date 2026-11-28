@@ -77,6 +77,13 @@ describe("public/_redirects", () => {
     expect(servedBy("/manager/create/list/more")).toBeUndefined();
   });
 
+  it("serves Pick artists the SPA shell by its own exact line", () => {
+    expect(HOST_TAB_ADDRESSES).toContain("/manager/create/artists");
+    expect(rules).toContainEqual(["/manager/create/artists", "/spa-shell", "200"]);
+    expect(servedBy("/manager/create/artists")).toBe("/manager/create/artists");
+    expect(servedBy("/manager/create/artists/more")).toBeUndefined();
+  });
+
   it.each(HOST_TAB_ADDRESSES)("serves the Host page's tab %s by its own exact line", (to) => {
     expect(rules).toContainEqual([to, "/spa-shell", "200"]);
     expect(servedBy(to)).toBe(to);

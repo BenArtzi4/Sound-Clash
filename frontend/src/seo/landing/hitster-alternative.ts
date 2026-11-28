@@ -81,7 +81,7 @@ export const page: LandingContent = {
     {
       question: "Can we choose the music, like picking a Hitster edition?",
       answer:
-        "You choose genres and decades, and songs are drawn at random from that mix, with no song twice in a game. You cannot add your own songs or playlists.",
+        "Yes. Pick genres and decades, and songs are drawn at random from that mix, with no song twice in a game. Or paste your own song list in My own list: the songs of your list that are in the built-in catalog play first, then more by the same artists. Or tick the artists you want in Pick artists.",
     },
   ],
   closing: "No deck tonight? Play in the browser",

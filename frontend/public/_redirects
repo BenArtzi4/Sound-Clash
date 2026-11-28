@@ -10,6 +10,7 @@
 # A new client-side route with a URL parameter needs its line here. A tab of
 # the Host page is one exact line, so any other /manager/create/... stays a 404.
 /manager/create/list   /spa-shell   200
+/manager/create/artists   /spa-shell   200
 /join/*           /spa-shell   200
 /team/*           /spa-shell   200
 /manager/game/*   /spa-shell   200

@@ -106,6 +106,10 @@ const FAQ: ReadonlyArray<{ term: string; def: React.ReactNode }> = [
       </>
     ),
   },
+  {
+    term: "Can I choose the artists?",
+    def: "Yes. On the Host page choose Pick artists and tick the artists you want. When the bars turn green, the game is ready. It plays songs by those artists only.",
+  },
 ];
 
 function StepFlow({

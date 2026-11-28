@@ -75,7 +75,7 @@ export const page: LandingContent = {
     {
       question: "Can I add my own soundtrack songs?",
       answer:
-        "No. Songs come from the built-in catalog of about 1,700 songs, and you cannot add your own songs or playlists. The host chooses which genres and decades play.",
+        "Yes, from the built-in catalog of about 1,700 songs. On the Host page, pick genres and decades, or paste your own list of songs or films in My own list: the songs of your list that are in the catalog play first, then more by the same artists. Or tick the artists you want in Pick artists.",
     },
   ],
   closing: "Start a soundtrack game in two minutes",

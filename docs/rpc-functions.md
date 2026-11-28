@@ -2,7 +2,7 @@
 
 The Postgres functions that hold the system's logic, one section each (most are PL/pgSQL; the song pickers and a few read-only lookups are plain SQL). Each is callable as a Postgres function; the browser-callable ones are exposed via Supabase PostgREST RPC, and the internal-only and service-role-only ones are revoked from `anon` (see each section's Callers). Together they encode every state-changing operation in the game.
 
-Functions live in `db/migrations/005_rpc_functions.sql` (the original five), `db/migrations/014_scoring_revamp.sql` (added `award_bonus`, retired `source/timeout` shape of the old award function), `db/migrations/016_multi_buzz_rounds.sql` (replaced the one-shot `award_points` with multi-buzz `award_attempt` + `end_round`), `db/migrations/018_split_attempt_release.sql` (split scoring from buzz-lock release: added `release_buzz_lock` and scoped `award_attempt`'s lock-clear to the wrong-buzz path), `db/migrations/019_refresh_locked_at_on_correct.sql` (`award_attempt` refreshes `locked_at` on a correct attempt so the floor-holding team's answer countdown restarts for the remaining token), `db/migrations/035_buzz_in_drop_round_update.sql` (dropped the now-dead `game_rounds.buzzed_team_id` mirror-write from `buzz_in` to halve buzz-path Realtime fan-out), `db/migrations/036_award_attempt_collapse_writes.sql` (collapsed `award_attempt`'s per-round writes into one combined `UPDATE … RETURNING`), `db/migrations/039_extend_game.sql` (added `extend_game`, the token-gated TTL bump behind the manager console's expiry warning banner), `db/migrations/043_award_attempt_boolean_overload.sql` (T7.1: added a boolean overload of `award_attempt` that derives the point magnitudes server-side, alongside the integer one), `db/migrations/044_drop_award_attempt_integer_overload.sql` (dropped the integer overload once the boolean-sending frontend had soaked, leaving the boolean signature as the sole `award_attempt` overload), and `db/migrations/046_team_secrets.sql` (added the `create_team_secret` trigger function that provisions a per-team `rejoin_token` for host-only team reconnect — issue #183; team rejoin itself is a FastAPI endpoint, not an anon RPC). `db/migrations/052_song_pool_counts.sql` added `song_pool_counts`, a read-only SQL function behind the create page's song count (§3f). `db/migrations/053_catalogue_rpcs.sql` added `game_setlist` (§3g) and `round_song` (§3h), the game-scoped song lookups the browser uses instead of reading the `songs` table, and made `song_pool_counts` `SECURITY DEFINER`. `db/migrations/060_game_song_pool.sql` added the custom-setlist functions `save_game_setlist` (§3i), `pick_next_pool_song` (§3j) and `game_pool_summary` (§3k), and the custom-game branch in `select_next_song` (§3c) and `peek_next_song` (§3d). `db/migrations/061_setlist_support_tables.sql` added `record_song_demand` (§3l), the writer of the durable `song_demand` queue. `db/migrations/062_pick_artists.sql` added the Pick artists functions `artist_game_rule` (§3m), `pickable_credits` (§3n), `list_pickable_artists` (§3o), `artist_pick_status` (§3p) and `save_game_artists` (§3q).
+Functions live in `db/migrations/005_rpc_functions.sql` (the original five), `db/migrations/014_scoring_revamp.sql` (added `award_bonus`, retired `source/timeout` shape of the old award function), `db/migrations/016_multi_buzz_rounds.sql` (replaced the one-shot `award_points` with multi-buzz `award_attempt` + `end_round`), `db/migrations/018_split_attempt_release.sql` (split scoring from buzz-lock release: added `release_buzz_lock` and scoped `award_attempt`'s lock-clear to the wrong-buzz path), `db/migrations/019_refresh_locked_at_on_correct.sql` (`award_attempt` refreshes `locked_at` on a correct attempt so the floor-holding team's answer countdown restarts for the remaining token), `db/migrations/035_buzz_in_drop_round_update.sql` (dropped the now-dead `game_rounds.buzzed_team_id` mirror-write from `buzz_in` to halve buzz-path Realtime fan-out), `db/migrations/036_award_attempt_collapse_writes.sql` (collapsed `award_attempt`'s per-round writes into one combined `UPDATE … RETURNING`), `db/migrations/039_extend_game.sql` (added `extend_game`, the token-gated TTL bump behind the manager console's expiry warning banner), `db/migrations/043_award_attempt_boolean_overload.sql` (T7.1: added a boolean overload of `award_attempt` that derives the point magnitudes server-side, alongside the integer one), `db/migrations/044_drop_award_attempt_integer_overload.sql` (dropped the integer overload once the boolean-sending frontend had soaked, leaving the boolean signature as the sole `award_attempt` overload), and `db/migrations/046_team_secrets.sql` (added the `create_team_secret` trigger function that provisions a per-team `rejoin_token` for host-only team reconnect — issue #183; team rejoin itself is a FastAPI endpoint, not an anon RPC). `db/migrations/052_song_pool_counts.sql` added `song_pool_counts`, a read-only SQL function behind the create page's empty-mix and small-mix warnings (§3f). `db/migrations/053_catalogue_rpcs.sql` added `game_setlist` (§3g) and `round_song` (§3h), the game-scoped song lookups the browser uses instead of reading the `songs` table, and made `song_pool_counts` `SECURITY DEFINER`. `db/migrations/060_game_song_pool.sql` added the custom-setlist functions `save_game_setlist` (§3i), `pick_next_pool_song` (§3j) and `game_pool_summary` (§3k), and the custom-game branch in `select_next_song` (§3c) and `peek_next_song` (§3d). `db/migrations/061_setlist_support_tables.sql` added `record_song_demand` (§3l), the writer of the durable `song_demand` queue. `db/migrations/062_pick_artists.sql` added the Pick artists functions `artist_game_rule` (§3m), `pickable_credits` (§3n), `list_pickable_artists` (§3o), `artist_pick_status` (§3p) and `save_game_artists` (§3q).
 
 ## 0. Conventions
 
@@ -487,7 +487,7 @@ Not idempotent — each call adds another hour. The manager UI disables the bann
 
 ## 3f. `song_pool_counts`: how many songs a genre + decade mix holds
 
-Added in migration 052 (issue #375). Called **direct from the create-game page**, once per session, so the page can show "N songs in this mix" as the host picks and disable **Create game** when the mix is empty (six genre + decade pairs held no song in October 2026, and such a game's first Start failed with `no_more_songs`).
+Added in migration 052 (issue #375). Called **direct from the create-game page**, once per session, so the page can warn of an empty or a small mix as the host picks (it shows no song count) and disable **Create game** when the mix is empty (six genre + decade pairs held no song in October 2026, and such a game's first Start failed with `no_more_songs`).
 
 ```sql
 CREATE OR REPLACE FUNCTION song_pool_counts()
@@ -773,7 +773,7 @@ Read-only. `CREATE OR REPLACE` plus re-runnable `REVOKE EXECUTE ... FROM PUBLIC`
 
 ### Callers
 
-- The create page's Pick artists tab, direct through Supabase PostgREST (plan PR 2, not built yet). PostgREST applies `db-max-rows` (1,000 on hosted Supabase) to a set-returning RPC, so the browser must read the list in pages (`.range()` until a short page) or it is cut silently once the catalog passes 1,000 names.
+- The Host page's Pick artists tab, direct through Supabase PostgREST (`loadPickableArtists()` in `frontend/src/lib/artists.ts`, the first time the tab opens). PostgREST applies `db-max-rows` (1,000 on hosted Supabase) to a set-returning RPC, so the browser must read the list in pages (`.range()` until a short page) or it is cut silently once the catalog passes 1,000 names.
 
 ## 3p. `artist_pick_status`: ready plus a coarse level for a choice of artists
 
@@ -811,7 +811,7 @@ Read-only. `CREATE OR REPLACE` plus re-runnable `REVOKE EXECUTE ... FROM PUBLIC`
 
 ### Callers
 
-- The create page's Pick artists tab, direct through Supabase PostgREST, as the host ticks (plan PR 2, not built yet).
+- The Host page's Pick artists tab, direct through Supabase PostgREST (`fetchArtistPickStatus()` in `frontend/src/lib/artists.ts`, from `hooks/useArtistPickStatus.ts`): once when the tab opens, then 150 ms after the host's last tick.
 - FastAPI `POST /games` with artists, as the service role, before it creates the game (plan Task 2); `save_game_artists` (§3q) checks it again itself.
 
 ### Cost
@@ -846,6 +846,7 @@ Behavior:
 | `p_keys` has more than 200 elements | `22023 too_many_artists` (from §3p) |
 | Game doesn't exist (and the choice is ready) | `P0002 game_not_found` (from §3i) |
 | The game already has a pool | `P0001 setlist_exists` (from §3i) |
+| The choice is ready, but every song of it is flagged or deleted inside the call, so no id is left | `22023 setlist_empty` (from §3i); the exception undoes the call, so nothing is written. FastAPI `POST /games` answers it with the same 400 `artists_not_enough` |
 
 ### Idempotency
 
@@ -1226,8 +1227,8 @@ nothing and counts zero.
 | `save_game_setlist` | ❌ | ✅ | FastAPI POST /games with a list, and `save_game_artists` (POST /games with artists) |
 | `pick_next_pool_song` | ❌ | ✅ | Internal call from `select_next_song` + `peek_next_song` for a custom setlist game. No HTTP caller. |
 | `record_song_demand` | ❌ | ✅ | FastAPI POST /games with a list, for the lines it could not match |
-| `list_pickable_artists` | ✅ (no token; read-only: artist names, kinds and spellings, no count) | ✅ | Browser (create page's Pick artists tab, plan PR 2) |
-| `artist_pick_status` | ✅ (no token; read-only: ready plus a level, no count) | ✅ | Browser (Pick artists tab, plan PR 2) and FastAPI POST /games with artists |
+| `list_pickable_artists` | ✅ (no token; read-only: artist names, kinds and spellings, no count) | ✅ | Browser (Host page's Pick artists tab, `lib/artists.ts`) |
+| `artist_pick_status` | ✅ (no token; read-only: ready plus a level, no count) | ✅ | Browser (Pick artists tab, `hooks/useArtistPickStatus.ts`) and FastAPI POST /games with artists |
 | `save_game_artists` | ❌ | ✅ | FastAPI POST /games with artists |
 | `artist_game_rule` | ❌ | ✅ | Internal call from `artist_pick_status` + `save_game_artists`. No HTTP caller. |
 | `pickable_credits` | ❌ | ✅ | Internal call from `list_pickable_artists`, `artist_pick_status` + `save_game_artists`. No HTTP caller. |

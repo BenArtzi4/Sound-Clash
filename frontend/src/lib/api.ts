@@ -176,7 +176,8 @@ export function getCachedGenres(): Genre[] | null {
   return cachedGenres;
 }
 
-// The create page's song count (issue #375): song_pool_counts() (migration 052)
+// The counts behind the create page's empty-mix and small-mix warnings (issue
+// #375; the page shows no song count): song_pool_counts() (migration 052)
 // returns the playable catalog grouped by decade and genre set, about a hundred
 // rows, so the page counts any genre + decade mix itself as the host taps
 // (lib/songPool.ts) instead of asking the server on every tap. Read direct from
@@ -240,9 +241,12 @@ export function getTeamRejoinToken(
 }
 
 // The songs of a new game come from exactly one source: genres (and decades),
-// or the host's pasted list (docs/api-contracts.md section 2.2).
+// the host's pasted list, or the artists the host picked (their keys from
+// list_pickable_artists; docs/api-contracts.md section 2.2).
 export type CreateGameBody =
-  { selected_genres: string[]; selected_decades: number[] } | { setlist: { text: string } };
+  | { selected_genres: string[]; selected_decades: number[] }
+  | { setlist: { text: string } }
+  | { artists: { names: string[] } };
 
 export function createGame(
   body: CreateGameBody,
