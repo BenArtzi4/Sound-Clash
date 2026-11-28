@@ -232,7 +232,7 @@ export type CreateGameBody = /* the two shapes of phase 1 */ | { artists: { name
 ```ts
 // artists.test.ts
 it("finds an artist by a part of the name, in any letter case")
-it("finds a Hebrew artist by a Latin alias and says which alias")     // viaAlias === "omer adam"
+it("finds a Hebrew artist by a Latin alias and says which alias")     // viaAlias === "nov band"
 it("filters by kind and keeps the order of the list")
 it("maps the database rows to PickableArtist")                        // artist_key -> key
 // useArtistPickStatus.test.ts (fake timers)
