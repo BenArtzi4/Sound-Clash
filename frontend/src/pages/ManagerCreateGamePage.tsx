@@ -186,8 +186,9 @@ export function ManagerCreateGamePage() {
   const [busy, setBusy] = useState(false);
   const [genresLoading, setGenresLoading] = useState(() => genres.length === 0);
   // The catalog grouped by decade and genre set (migration 052), for the live
-  // "N songs in this mix" line. null while loading or if it could not load:
-  // then the page shows no count and blocks nothing, as before the count.
+  // empty-mix and small-mix warnings (the bar shows no song count). null while
+  // loading or if it could not load: then the page warns of nothing and
+  // blocks nothing, as before the counts.
   const [songPool, setSongPool] = useState<SongPoolCell[] | null>(null);
   // My own list: the pasted text and its check, kept while another tab is open.
   const [setlist, setSetlist] = useState<SetlistPanelState>(EMPTY_LIST);
@@ -355,9 +356,11 @@ export function ManagerCreateGamePage() {
         ? artistsReady
         : selected.size > 0 && !mixEmpty);
 
-  // The bottom bar says what to do next on the open tab, then what the game
-  // holds; the same tones on Genres and My own list. Pick artists has no song
-  // count and no tone: its sound bars say how close the game is.
+  // The bottom bar says what to do next on the open tab, then: on Genres a
+  // warning for an empty or a small mix only (no song count; nothing for a
+  // mix big enough), on My own list the songs the game holds; the same tones
+  // on both. Pick artists has no song count and no tone: its sound bars say
+  // how close the game is.
   let status: ReactNode = mix?.text;
   let tone: MixTone | undefined = mix?.tone;
   if (onList) {
@@ -696,11 +699,12 @@ export function ManagerCreateGamePage() {
           <Link to="/" className="btn btn-ghost">
             Cancel
           </Link>
-          {/* What to do next, then the game's song count, in the bar that
-              stays on screen while the host taps, so an empty mix is flagged
-              the moment it is picked. Always mounted (empty while the counts
-              load) so screen readers announce each change. On Pick artists:
-              the sound bars and the number of artists, no song count. */}
+          {/* What to do next, then the mix's warning or the list game's song
+              count, in the bar that stays on screen while the host taps, so
+              an empty mix is flagged the moment it is picked. Always mounted
+              (empty while the counts load, and for a mix big enough) so
+              screen readers announce each change. On Pick artists: the sound
+              bars and the number of artists ticked, no song count. */}
           <p
             className={`${styles.mixCount} ${
               onArtists

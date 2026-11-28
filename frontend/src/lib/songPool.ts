@@ -1,4 +1,6 @@
 // How many songs a genre + decade mix holds, for the create page (issue #375).
+// The page shows no song count for a mix (the maintainer, 2026-11-28): the
+// count only decides whether the bar warns of an empty or a small mix.
 //
 // The cells come from song_pool_counts() (migration 052): every playable song
 // sits in exactly one cell, keyed by its decade and the full set of genres it
@@ -33,8 +35,10 @@ export type MixTone = "empty" | "small" | "ok";
 export type MixNoun = "mix" | "game";
 
 /**
- * The line under the mix: "312 songs in this mix", or why it can't start.
- * With "game" it is said of a game from a pasted list: "61 songs in this game".
+ * The bottom bar's line. For a genre + decade mix it holds no number: a
+ * warning for an empty or a small mix, else nothing (an empty line). With
+ * "game" it is said of a game from a pasted list, with the count: "61 songs
+ * in this game".
  */
 export function describeMix(count: number, noun: MixNoun = "mix"): { text: string; tone: MixTone } {
   if (count === 0) {
@@ -46,10 +50,15 @@ export function describeMix(count: number, noun: MixNoun = "mix"): { text: strin
         : "No songs in this mix. Try more genres or years.";
     return { text, tone: "empty" };
   }
+  if (noun === "mix") {
+    return count < SMALL_MIX
+      ? { text: "Only a few songs in this mix.", tone: "small" }
+      : { text: "", tone: "ok" };
+  }
   const songs = `${count.toLocaleString("en-US")} ${count === 1 ? "song" : "songs"}`;
   if (count < SMALL_MIX) {
     const rounds = count === 1 ? "1 round" : `${count} rounds`;
-    return { text: `Only ${songs} in this ${noun}, enough for ${rounds}.`, tone: "small" };
+    return { text: `Only ${songs} in this game, enough for ${rounds}.`, tone: "small" };
   }
-  return { text: `${songs} in this ${noun}`, tone: "ok" };
+  return { text: `${songs} in this game`, tone: "ok" };
 }

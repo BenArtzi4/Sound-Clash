@@ -63,6 +63,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Changed
 
+- 2026-11-28: The Host page's Genres tab no longer shows how many songs a mix holds; it only warns when a mix has no songs or only a few ("Only a few songs in this mix."). (#452)
 - 2026-11-27: The top of the Host page is new: under "Choose how to pick the songs" a switch opens **Genres** or **My own list**, each at its own address, and "Pick at least one genre to start." moved to the bar with Create game. On a phone, Quick start shows that it slides (a fade and an arrow on each side that has more mixes, and "6 mixes" beside its name), and the genre tiles sit in two columns. (#448)
 - 2026-11-23: The buzzer shows the result directly on fast responses and displays BUZZING… if the wait reaches half a second. (4553097)
 - 2026-11-22: The host, other teams, and display can show the winning buzz sooner. (05b9205)

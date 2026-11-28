@@ -430,7 +430,7 @@ describe("ManagerCreateGamePage", () => {
     });
   });
 
-  describe("song count for the mix (issue #375)", () => {
+  describe("the mix's warnings (issue #375)", () => {
     const CATALOG = [
       { id: "g-hh", name: "Hip-Hop", slug: "hip-hop" },
       { id: "g-pop", name: "Pop", slug: "pop" },
@@ -463,25 +463,29 @@ describe("ManagerCreateGamePage", () => {
       expect(line).toHaveAttribute("role", "status");
     });
 
-    it("counts the mix live as genres and decades change", async () => {
+    // The bar shows no song count (the maintainer, 2026-11-28): a mix big
+    // enough for a game leaves the line empty, still mounted as a status.
+    it("follows the mix live as genres and decades change, with no number", async () => {
       const line = await renderWithPool();
 
-      fireEvent.click(screen.getByLabelText(/^rock$/i));
-      await waitFor(() => expect(line).toHaveTextContent("303 songs in this mix"));
+      // Hip-Hop alone: 3 songs.
+      fireEvent.click(screen.getByLabelText(/^hip-hop$/i));
+      await waitFor(() => expect(line).toHaveTextContent(/^Only a few songs in this mix\.$/));
+      expect(line.className).toMatch(/mixSmall/);
 
-      // A song in two picked genres counts once; the unknown-year song counts
-      // only while no decade is picked.
-      fireEvent.click(screen.getByLabelText(/^pop$/i));
-      expect(line).toHaveTextContent("344 songs in this mix");
-
-      fireEvent.click(screen.getByLabelText(/^90s$/i));
-      expect(line).toHaveTextContent("42 songs in this mix");
-
+      // The 80s: no Hip-Hop song left.
       fireEvent.click(screen.getByLabelText(/^80s$/i));
-      expect(line).toHaveTextContent("343 songs in this mix");
+      expect(line).toHaveTextContent(/^No songs in this mix\. Try more genres or years\.$/);
+      expect(line.className).toMatch(/mixEmpty/);
+
+      // Rock's 80s songs: a whole game, so the line says nothing.
+      fireEvent.click(screen.getByLabelText(/^rock$/i));
+      expect(line).toHaveTextContent(/^$/);
+      expect(line).toHaveAttribute("role", "status");
+      expect(line.className).not.toMatch(/mixSmall|mixEmpty/);
 
       fireEvent.click(screen.getByLabelText(/^any year$/i));
-      expect(line).toHaveTextContent("344 songs in this mix");
+      expect(line).toHaveTextContent(/^$/);
       expect(screen.getByRole("button", { name: /create game/i })).toBeEnabled();
     });
 
@@ -498,20 +502,18 @@ describe("ManagerCreateGamePage", () => {
 
       // Adding a genre with 80s songs fixes it.
       fireEvent.click(screen.getByLabelText(/^rock$/i));
-      expect(line).toHaveTextContent("301 songs in this mix");
+      expect(line).toHaveTextContent(/^$/);
       expect(submit).toBeEnabled();
     });
 
     it("warns when a mix is too small for a whole game", async () => {
       const line = await renderWithPool();
       fireEvent.click(screen.getByLabelText(/^hip-hop$/i));
-      await waitFor(() =>
-        expect(line).toHaveTextContent("Only 3 songs in this mix, enough for 3 rounds."),
-      );
+      await waitFor(() => expect(line).toHaveTextContent(/^Only a few songs in this mix\.$/));
       expect(screen.getByRole("button", { name: /create game/i })).toBeEnabled();
     });
 
-    it("shows no count and blocks nothing when the counts can't load", async () => {
+    it("warns of nothing and blocks nothing when the counts can't load", async () => {
       vi.mocked(listGenres).mockResolvedValueOnce(CATALOG);
       renderPage();
       await waitFor(() => screen.getByText("Rock"));
@@ -693,8 +695,9 @@ describe("ManagerCreateGamePage tabs", () => {
     await screen.findByText("Rock");
     const bar = screen.getByTestId("mix-count");
     expect(bar).toHaveTextContent(/^Pick at least one genre to start\.$/);
+    // 30 songs make a game: the Genres line says nothing (no song count).
     fireEvent.click(screen.getByLabelText(/^rock$/i));
-    await waitFor(() => expect(bar).toHaveTextContent("30 songs in this mix"));
+    await waitFor(() => expect(bar).toHaveTextContent(/^$/));
 
     const input = await openList();
     expect(bar).toHaveTextContent(/^Paste your songs to start\.$/);
@@ -715,9 +718,10 @@ describe("ManagerCreateGamePage tabs", () => {
     await act(async () => answer(CHECKED));
     expect(bar).toHaveTextContent(/^61 songs in this game$/);
 
-    // The genre tab's line is as the host left it.
+    // The genre tab's line is as the host left it: empty again.
     fireEvent.click(screen.getByTestId("music-source-genres"));
-    await waitFor(() => expect(bar).toHaveTextContent("30 songs in this mix"));
+    await screen.findByText("Rock");
+    await waitFor(() => expect(bar).toHaveTextContent(/^$/));
   });
 
   it("warns in the bottom bar when the list makes a small game", async () => {
