@@ -399,6 +399,29 @@ describe("ArtistPanel", () => {
     expect(document.activeElement).toBe(box("Artist 41"));
   });
 
+  it("keeps the focus in the chosen row after a removal, then on the search box", async () => {
+    const user = userEvent.setup();
+    const chip = (name: string) => screen.getByRole("button", { name: `Remove ${name}` });
+    // The row shows the newest first: Artist 03, Artist 02, Artist 01.
+    renderPanel({ chosen: ["artist-01", "artist-02", "artist-03"] });
+
+    // A middle chip: the next one takes its place and the focus.
+    chip("Artist 02").focus();
+    await user.keyboard("{Enter}");
+    expect(chosenLabels()).toEqual(["Remove Artist 03", "Remove Artist 01"]);
+    expect(document.activeElement).toBe(chip("Artist 01"));
+
+    // The end of the row: the one before it.
+    await user.keyboard("{Enter}");
+    expect(chosenLabels()).toEqual(["Remove Artist 03"]);
+    expect(document.activeElement).toBe(chip("Artist 03"));
+
+    // The last chip: the search box.
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("artist-chosen")).toHaveTextContent(EMPTY_CHOSEN);
+    expect(document.activeElement).toBe(search());
+  });
+
   it("puts dir=auto on every name", () => {
     renderPanel({ chosen: ["nov"] });
     for (const tile of tiles()) {

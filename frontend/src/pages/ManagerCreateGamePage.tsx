@@ -631,7 +631,11 @@ export function ManagerCreateGamePage() {
   // (Ruling P10). Otherwise the panel, a placeholder until its code and the
   // names are in.
   const artistsContent = artistsFailed ? (
-    <div className={`${styles.field} ${styles.loadFailed}`} data-testid="artist-load-failed">
+    <div
+      className={`${styles.field} ${styles.loadFailed}`}
+      role="alert"
+      data-testid="artist-load-failed"
+    >
       <p className="muted">Could not load the artists.</p>
       <button type="button" className="btn" data-testid="artist-retry" onClick={retryArtists}>
         Try again

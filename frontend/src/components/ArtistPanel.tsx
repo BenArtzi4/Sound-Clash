@@ -55,6 +55,14 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
   // After "Show more", the first new tile takes the focus, so a keyboard user
   // goes on from there and the focus is not lost when the button goes away.
   const focusFrom = useRef<number | null>(null);
+  // After a chip is removed from the chosen row, the focus goes to the chip
+  // that took its place, else the one before it, else the search box, so a
+  // keyboard user is not dropped to the top of the page. The row itself still
+  // comes from `chosen`. preventScroll: the new focus is next to the old one,
+  // so the page stays still.
+  const searchBox = useRef<HTMLInputElement>(null);
+  const chosenRow = useRef<HTMLDivElement>(null);
+  const focusChip = useRef<number | null>(null);
 
   const list = useMemo(() => artists ?? [], [artists]);
   const found = useMemo(() => filterArtists(list, query, kind), [list, query, kind]);
@@ -66,6 +74,15 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
     if (index === null) return;
     focusFrom.current = null;
     tileList.current?.querySelectorAll("input")[index]?.focus();
+  });
+
+  useEffect(() => {
+    const index = focusChip.current;
+    if (index === null) return;
+    focusChip.current = null;
+    const chips = Array.from(chosenRow.current?.querySelectorAll("button") ?? []);
+    const next = chips[Math.min(index, chips.length - 1)] ?? searchBox.current;
+    next?.focus({ preventScroll: true });
   });
 
   if (artists === null) return <Skeleton height={320} />;
@@ -95,10 +112,17 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
     setLimit(limit + PAGE);
   }
 
+  /** `index`: the chip's place in the row as shown (the newest first). */
+  function removeChip(key: string, index: number) {
+    focusChip.current = index;
+    toggle(key);
+  }
+
   return (
     <div className={styles.panel}>
       <div className={styles.search}>
         <input
+          ref={searchBox}
           type="search"
           className={styles.searchInput}
           aria-label="Search artists"
@@ -116,7 +140,7 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
         />
       </div>
 
-      <div className={`${styles.kinds} ${styles.oneLine}`} role="radiogroup" aria-label="Language">
+      <div className={styles.oneLine} role="radiogroup" aria-label="Language">
         {KINDS.map((k) => (
           <label
             key={k.id}
@@ -138,6 +162,7 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
       </div>
 
       <div
+        ref={chosenRow}
         className={`${styles.chosen} ${styles.oneLine}`}
         role="group"
         aria-label="Chosen artists"
@@ -146,7 +171,7 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
         {chosen.length === 0 ? (
           <span className="muted">No artists yet. Tap a name to add it.</span>
         ) : (
-          [...chosen].reverse().map((key) => {
+          [...chosen].reverse().map((key, index) => {
             const name = names.get(key) ?? key;
             return (
               <button
@@ -154,7 +179,7 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
                 type="button"
                 className={styles.picked}
                 aria-label={`Remove ${name}`}
-                onClick={() => toggle(key)}
+                onClick={() => removeChip(key, index)}
               >
                 <span dir="auto">{name}</span>
                 <span className={styles.pickedX} aria-hidden="true">

@@ -1218,6 +1218,8 @@ describe("ManagerCreateGamePage Pick artists", () => {
     renderPage("/manager/create/artists");
     const failed = await screen.findByTestId("artist-load-failed");
     expect(failed).toHaveTextContent("Could not load the artists.");
+    // Said to a screen reader too, as soon as it shows.
+    expect(failed).toHaveAttribute("role", "alert");
     expect(screen.queryByTestId("artist-search")).not.toBeInTheDocument();
     expect(createButton()).toBeDisabled();
 
