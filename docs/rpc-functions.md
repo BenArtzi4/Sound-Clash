@@ -846,6 +846,7 @@ Behavior:
 | `p_keys` has more than 200 elements | `22023 too_many_artists` (from §3p) |
 | Game doesn't exist (and the choice is ready) | `P0002 game_not_found` (from §3i) |
 | The game already has a pool | `P0001 setlist_exists` (from §3i) |
+| The choice is ready, but every song of it is flagged or deleted inside the call, so no id is left | `22023 setlist_empty` (from §3i); the exception undoes the call, so nothing is written. FastAPI `POST /games` answers it with the same 400 `artists_not_enough` |
 
 ### Idempotency
 
