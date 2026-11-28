@@ -107,7 +107,7 @@ async def test_list_skips_unavailable_songs(db)                 # an artist whos
 async def test_list_kinds(db)                                   # film: every song in soundtracks; he: a Hebrew key; en: the rest
 async def test_list_name_is_the_most_common_spelling(db)        # 'Zed Band' twice, 'ZED BAND' once -> 'Zed Band'
 async def test_list_carries_aliases(db)                         # artist_aliases('zed band alt', 'zed band') -> aliases == ['zed band alt']
-async def test_duet_counts_for_both_artists(db)                 # 'Zed Band & Ann Lee' is listed under both keys
+async def test_duet_counts_for_both_artists(db)                 # 'Zed Band & Nia Quillfeather' is listed under both keys
 async def test_whole_name_is_one_artist(db):                    # Review Focus 3
     # a song by 'Salt, Pepper & Co': three keys without a row; with artist_whole_names('salt, pepper & co'): one key, name 'Salt, Pepper & Co'
 async def test_shown_pieces_agree_with_artist_keys(db):         # for every seeded credit: {lower(shown)} == set(artist_keys)
