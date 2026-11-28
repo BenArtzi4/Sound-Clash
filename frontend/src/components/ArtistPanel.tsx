@@ -8,10 +8,11 @@ import { Skeleton } from "./Skeleton";
 import styles from "./ArtistPanel.module.css";
 
 // "Pick artists" on the Host page: a search box, the language chips, the
-// chosen artists, a count line and the name tiles, 20 at a time. The page owns
-// `chosen` (keys, the newest last), so the ticks stay when the host changes
-// tab; the chip and the search text are the panel's own. Nothing here shows a
-// song count: the numbers are numbers of names.
+// chosen artists and the name tiles, 20 at a time. The page owns `chosen`
+// (keys, the newest last), so the ticks stay when the host changes tab; the
+// chip and the search text are the panel's own. Nothing here shows a number
+// of songs or of names (the maintainer, 2026-11-28): the only number is the
+// 200 limit in the toast. The bottom bar counts the ticked artists.
 interface Props {
   /** null while the names load. */
   artists: readonly PickableArtist[] | null;
@@ -33,17 +34,6 @@ const KINDS: ReadonlyArray<{ id: Kind; label: string }> = [
 
 /** Tiles shown at first, and added by each "Show more". */
 const PAGE = 20;
-
-function num(n: number): string {
-  return n.toLocaleString("en-US");
-}
-
-function countLine(searching: boolean, found: number, shown: number, total: number): string {
-  if (searching)
-    return `${num(found)} ${found === 1 ? "result" : "results"} in all ${num(total)} names`;
-  const names = `${num(found)} ${found === 1 ? "name" : "names"}`;
-  return found > shown ? `Showing ${num(shown)} of ${names}` : names;
-}
 
 export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
   const { toast } = useToast();
@@ -133,7 +123,7 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
           type="search"
           className={styles.searchInput}
           aria-label="Search artists"
-          placeholder={`Search ${num(list.length)} artists`}
+          placeholder="Search artists"
           dir="auto"
           autoComplete="off"
           spellCheck={false}
@@ -198,10 +188,6 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
         )}
       </div>
 
-      <p className={styles.count} aria-live="polite" data-testid="artist-count">
-        {countLine(searching, found.length, shown.length, list.length)}
-      </p>
-
       {searching && found.length === 0 ? (
         <p className={styles.empty}>
           No artist with that name. You can type it in{" "}
@@ -241,7 +227,7 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
 
       {left > 0 && (
         <button type="button" className="btn" onClick={showMore} data-testid="artist-more">
-          Show {num(Math.min(PAGE, left))} more ({num(left)} left)
+          Show more
         </button>
       )}
     </div>

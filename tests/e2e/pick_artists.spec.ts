@@ -187,12 +187,15 @@ test("a game from chosen artists", async ({ browser }) => {
   const create = page.getByRole("button", { name: "Create game", exact: true });
   const bar = page.getByTestId("mix-count");
 
-  // 2. Nothing ticked: the first line, no bar lit, Create off, no song count.
+  // 2. Nothing ticked: the first line, no bar lit, Create off, no song count,
+  // and no number of names (no count line, words only on the search box).
   await expect(bar).toHaveText("Pick at least 5 artists to start.", { timeout: 15_000 });
   await expect(page.getByTestId("ready-sign")).toHaveAttribute("data-ready", "false");
   await expect(litBars(page)).toHaveCount(0);
   await expect(create).toBeDisabled();
   await expectNoSongCount(page);
+  await expect(page.getByTestId("artist-search")).toHaveAttribute("placeholder", "Search artists");
+  await expect(page.getByTestId("artist-count")).toHaveCount(0);
 
   // 3. The search finds the six; four ticked are not enough artists.
   await page.getByTestId("artist-search").fill("e2e pick");
@@ -313,9 +316,10 @@ test("the tab on a 320 px phone", async ({ browser }) => {
   }
   await expectNoSidewaysScroll(page);
 
-  // 2. Tick 30 artists (20 tiles, Show 20 more, 10 more).
+  // 2. Tick 30 artists (20 tiles, Show more, 10 more).
   await search.fill("");
   await expect(page.getByTestId("artist-more")).toBeVisible();
+  await expect(page.getByTestId("artist-more")).toHaveText("Show more");
   for (let i = 0; i < 20; i++) await tiles.nth(i).click();
   await page.getByTestId("artist-more").click();
   for (let i = 20; i < 30; i++) await tiles.nth(i).click();

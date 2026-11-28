@@ -154,12 +154,6 @@
   transition: color var(--dur-micro) var(--ease-move);
 }
 
-.count {
-  margin: 0;
-  font-size: 0.9rem;
-  color: var(--text-muted);
-}
-
 /* Two tiles in a line, built as the page's genre tiles: a label with an
    invisible checkbox over it, a tick box and the name. A long name takes
    two lines or more; a word wider than its tile breaks rather than leaving

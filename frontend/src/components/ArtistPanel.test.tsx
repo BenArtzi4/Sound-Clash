@@ -34,7 +34,7 @@ const MOTH: PickableArtist = {
 
 // 48 names: 46 English, 1 Hebrew, 1 film.
 const LIST: PickableArtist[] = [...generated(45), ZED, NOV, MOTH];
-// 1,250 names, for the thousands separator and the 200 limit.
+// 1,250 names, for the 200 limit and a list longer than 1,000.
 const BIG: PickableArtist[] = generated(1250, 4);
 
 const PANEL_PATH = "/manager/create/artists";
@@ -94,7 +94,6 @@ function renderPanel(
 
 const tiles = () => screen.queryAllByTestId("artist-tile");
 const tileTexts = () => tiles().map((tile) => tile.textContent);
-const count = () => screen.getByTestId("artist-count").textContent;
 const more = () => screen.queryByTestId("artist-more");
 const search = () => screen.getByTestId("artist-search");
 const box = (name: string) => screen.getByRole("checkbox", { name });
@@ -115,35 +114,49 @@ function expectNoSongCount() {
   }
 }
 
+// Every number in the page's text and attributes, without its thousands
+// separator ("1,250" is "1250").
+function numbersOnPage(): string[] {
+  const parts = [document.body.textContent ?? ""];
+  for (const el of Array.from(document.body.querySelectorAll("*"))) {
+    for (const attr of Array.from(el.attributes)) parts.push(attr.value);
+  }
+  return parts.flatMap((part) => part.match(/\d[\d,]*/g) ?? []).map((n) => n.replace(/,/g, ""));
+}
+
+// The maintainer's rule (2026-11-28): no number of names anywhere on the tab,
+// not in a line, the search box, the button, a label or a test id.
+function expectNoNameCount(...counts: number[]) {
+  expect(screen.queryByTestId("artist-count")).toBeNull();
+  const numbers = numbersOnPage();
+  for (const n of counts) expect(numbers).not.toContain(String(n));
+}
+
 describe("ArtistPanel", () => {
-  it("shows 20 tiles and the count line, then 20 more", () => {
+  it("shows 20 tiles, then 20 more for each Show more", () => {
     renderPanel();
     expect(tiles()).toHaveLength(20);
     expect(tileTexts()[0]).toBe("Artist 01");
     expect(tileTexts()[19]).toBe("Artist 20");
-    expect(count()).toBe("Showing 20 of 48 names");
-    expect(more()).toHaveTextContent("Show 20 more (28 left)");
+    expect(more()).toHaveTextContent(/^Show more$/);
 
     fireEvent.click(more()!);
     expect(tiles()).toHaveLength(40);
-    expect(count()).toBe("Showing 40 of 48 names");
-    // The last, short page.
-    expect(more()).toHaveTextContent("Show 8 more (8 left)");
+    // The last, short page: the same words.
+    expect(more()).toHaveTextContent(/^Show more$/);
 
     fireEvent.click(more()!);
     expect(tiles()).toHaveLength(48);
-    expect(count()).toBe("48 names");
     expect(more()).toBeNull();
   });
 
-  it("counts the names under the chosen chip", () => {
+  it("filters by the chosen chip", () => {
     renderPanel();
     fireEvent.click(screen.getByRole("radio", { name: "English" }));
-    expect(count()).toBe("Showing 20 of 46 names");
-    expect(more()).toHaveTextContent("Show 20 more (26 left)");
+    expect(tiles()).toHaveLength(20);
+    expect(more()).toHaveTextContent(/^Show more$/);
 
     fireEvent.click(screen.getByRole("radio", { name: "עברית" }));
-    expect(count()).toBe("1 name");
     expect(tileTexts()).toEqual(["נוב"]);
     expect(more()).toBeNull();
 
@@ -151,11 +164,25 @@ describe("ArtistPanel", () => {
     expect(tileTexts()).toEqual(["Brindle Moth: The Movie"]);
   });
 
-  it("writes big numbers with a thousands separator", () => {
+  it("shows no number of names anywhere", () => {
     renderPanel({ artists: BIG });
-    expect(search()).toHaveAttribute("placeholder", "Search 1,250 artists");
-    expect(count()).toBe("Showing 20 of 1,250 names");
-    expect(more()).toHaveTextContent("Show 20 more (1,230 left)");
+    // 1,250 names, 1,230 of them not shown yet.
+    expect(search()).toHaveAttribute("placeholder", "Search artists");
+    expectNoNameCount(1250, 1230);
+
+    // A search: 251 results (Artist 1000 to 1250), 231 not shown yet.
+    typeSearch("artist 1");
+    expect(tiles()).toHaveLength(20);
+    expect(more()).toHaveTextContent(/^Show more$/);
+    expectNoNameCount(251, 231, 1250);
+
+    fireEvent.click(more()!);
+    expectNoNameCount(251, 211, 1250);
+
+    // A search that finds nothing.
+    typeSearch("qqqq");
+    expect(tiles()).toHaveLength(0);
+    expectNoNameCount(1250);
   });
 
   it("shows no song count anywhere", () => {
@@ -222,8 +249,7 @@ describe("ArtistPanel", () => {
     expect(tiles()).toHaveLength(40);
     typeSearch("artist");
     expect(tiles()).toHaveLength(20);
-    expect(count()).toBe("45 results in all 48 names");
-    expect(more()).toHaveTextContent("Show 20 more (25 left)");
+    expect(more()).toHaveTextContent(/^Show more$/);
     expect(box("Artist 02")).toBeChecked();
 
     typeSearch("zed");
@@ -275,7 +301,6 @@ describe("ArtistPanel", () => {
       "Artist 18",
       "Artist 19",
     ]);
-    expect(count()).toBe("10 results in all 48 names");
     expect(more()).toBeNull();
     // The chip stays as it was.
     expect(screen.getByRole("radio", { name: "עברית" })).toBeChecked();
@@ -284,12 +309,10 @@ describe("ArtistPanel", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Films & TV" }));
     typeSearch("nov");
     expect(tileTexts()).toEqual(["נובnov"]);
-    expect(count()).toBe("1 result in all 48 names");
 
     // Back to an empty search: the chip filters again.
     typeSearch("");
     expect(tileTexts()).toEqual(["Brindle Moth: The Movie"]);
-    expect(count()).toBe("1 name");
   });
 
   it("shows the alias under a name that matched through it", () => {
@@ -314,7 +337,6 @@ describe("ArtistPanel", () => {
     renderPanel();
     typeSearch("qqqq");
     expect(tiles()).toHaveLength(0);
-    expect(count()).toBe("0 results in all 48 names");
     expect(more()).toBeNull();
     const message = screen.getByText(
       (_, el) => el?.tagName === "P" && el.textContent === EMPTY_SEARCH,
@@ -330,7 +352,6 @@ describe("ArtistPanel", () => {
     renderPanel({ artists: [ZED] });
     fireEvent.click(screen.getByRole("radio", { name: "Films & TV" }));
     expect(tiles()).toHaveLength(0);
-    expect(count()).toBe("0 names");
     expect(screen.queryByText(/No artist with that name/)).toBeNull();
   });
 
@@ -361,7 +382,6 @@ describe("ArtistPanel", () => {
     const { container } = renderPanel({ artists: null });
     expect(tiles()).toHaveLength(0);
     expect(screen.queryByTestId("artist-search")).toBeNull();
-    expect(screen.queryByTestId("artist-count")).toBeNull();
     expect(screen.queryByTestId("artist-chosen")).toBeNull();
     expect(container.querySelector('[class*="_skeleton_"]')).not.toBeNull();
   });
@@ -371,7 +391,7 @@ describe("ArtistPanel", () => {
     const input = search();
     expect(input).toHaveAttribute("type", "search");
     expect(input).toHaveAttribute("dir", "auto");
-    expect(input).toHaveAttribute("placeholder", "Search 48 artists");
+    expect(input).toHaveAttribute("placeholder", "Search artists");
     expect(screen.getByRole("searchbox", { name: "Search artists" })).toBe(input);
   });
 
