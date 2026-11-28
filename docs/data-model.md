@@ -303,8 +303,8 @@ The decade filter (migration 032) derives a song's decade as `release_year / 10 
 (integer division: `1985 → 1980`). A `NULL`-year song therefore matches **no** specific
 decade, so it is excluded from a decade-filtered game and included only when the host picks
 no decade (the create page's default **Any year** choice). So is a song from before 1960, as
-the decade choices start at the 60s; the create page's song count (`song_pool_counts`,
-migration 052) shows the difference. The catalog is backfilled by `tools/song-curation/`; the admin song form and CSV
+the decade choices start at the 60s; `song_pool_counts` (migration 052) counts the same way,
+so the create page's empty-mix and small-mix warnings follow the difference. The catalog is backfilled by `tools/song-curation/`; the admin song form and CSV
 importer both accept an optional `release_year` so new songs can carry it from creation.
 
 ### `songs.artist_keys`
@@ -471,7 +471,7 @@ These core PL/pgSQL functions encode the game's state transitions (plus the hist
 | `select_next_song(p_game_code, p_manager_token, p_song_id DEFAULT NULL)` | Close the prior round and open the next on an unplayed song | Browser via PostgREST (`manager_token`) |
 | `peek_next_song(p_game_code, p_manager_token)` | Read-only next-song candidate, so the Next-round tap can load it on the host's player in the gesture (no round advance) | Browser via PostgREST (`manager_token`) |
 | `extend_game(p_game_code, p_manager_token)` | Push `expires_at` out by 1h ("Keep playing +1h") | Browser via PostgREST (`manager_token`) |
-| `song_pool_counts()` | Read-only: playable songs per (decade, genre set), for the create page's "N songs in this mix" | Browser via PostgREST (anon, no token) |
+| `song_pool_counts()` | Read-only: playable songs per (decade, genre set), for the create page's empty-mix and small-mix warnings (no song count is shown) | Browser via PostgREST (anon, no token) |
 | `game_setlist(p_game_code)` | Read-only: the songs a game's rounds played, in round order (live rows, else the most recent archive with that code), for the end-of-game setlist | Browser via PostgREST (anon, no token) |
 | `round_song(p_game_code, p_song_id)` | Read-only: one song, only if that game played it, for the host score panel and the TV reveal | Browser via PostgREST (anon, no token) |
 | `game_pool_summary(p_game_code, p_manager_token)` | Read-only: a custom game's list size and how many songs are left per tier; zero rows for a genre game | Browser via PostgREST (`manager_token`): the host console's progress line (`hooks/useSetlistProgress.ts`: once on mount and on each round change, stops after zero rows or `PGRST202`) |

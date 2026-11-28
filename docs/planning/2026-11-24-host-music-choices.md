@@ -50,7 +50,7 @@ Quick start:  (Party mix) (Israeli hits) (80s and 90s) …
 Genres:       (Pop) (Rock) (Mizrahi) …
 Decades:      (80s) (90s) (2000s) …
 ──────────────────────────────────────────────────────
-312 songs in this mix                    [ Create game ]
+                                         [ Create game ]
 ```
 
 - Good: today's path does not change. Host → tap a mix → Create, with no extra step.
@@ -236,6 +236,8 @@ The wording of the fixed line is settled too: `Choose how to pick the songs`.
 
 After the first mockup the maintainer reviewed the design twice more, each time in a working mockup with one switch per point. **Where this section and sections 3 or 7 differ, this section is right.**
 
+Changed by the maintainer on 2026-11-28: no total number of artists is shown, and the Genres tab shows no song count.
+
 ### The top of the Host page
 
 | Point | Choice |
@@ -254,7 +256,7 @@ The motion of section 7 stays, without the changing line: the block slides in 25
 | Point | Choice |
 | --- | --- |
 | Shape of a name | Tiles, two per line, in the look of the genre tiles: a tick box and the name. |
-| Getting more names | A `Show 20 more` button. The list starts with 20 names. A line above it says `Showing 20 of 873 names`. |
+| Getting more names | A `Show more` button that adds 20 names. The list starts with 20 names. No line counts the names, and the search box says `Search artists`. |
 | Names shown at first | All 873. |
 | Filters | Language only, as one row of chips: `All`, `עברית`, `English`, `Films & TV`. No genre menu. |
 | Order | Always most songs first. No A to Z. |
@@ -269,7 +271,7 @@ The motion of section 7 stays, without the changing line: the block slides in 25
 - The order still shows which artists have more songs than others. It shows no numbers.
 - This is only about the artist list. The result of a pasted list (`61 songs in this game`) and the host console's line (`12 of 35 left`) keep their numbers: they are totals for a whole game.
 
-Rules for the build: the selection survives a change of filter or search; the bottom bar never covers the `Show 20 more` button.
+Rules for the build: the selection survives a change of filter or search; the bottom bar never covers the `Show more` button.
 
 ### When an artist game is ready
 

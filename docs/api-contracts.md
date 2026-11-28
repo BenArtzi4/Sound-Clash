@@ -618,7 +618,7 @@ This call must complete in <100ms (RTT to Supabase). Fan-out to other clients vi
 
 ### 3.2 `POST /rest/v1/rpc/song_pool_counts`
 
-The create page's song count (migration 052, issue #375). No arguments, no token: `supabase.rpc("song_pool_counts")`, called once per session from `frontend/src/lib/api.ts::loadSongPool`.
+The counts behind the create page's empty-mix and small-mix warnings (migration 052, issue #375). No arguments, no token: `supabase.rpc("song_pool_counts")`, called once per session from `frontend/src/lib/api.ts::loadSongPool`.
 
 **Response 200**: the playable catalog grouped by decade and genre set, about a hundred rows:
 ```json
@@ -629,7 +629,7 @@ The create page's song count (migration 052, issue #375). No arguments, no token
 ]
 ```
 
-The page sums `song_count` over the rows whose `decade` is one of the picked decades (any, when none is picked; `null` matches none) and whose `genre_ids` include a picked genre (`frontend/src/lib/songPool.ts`). It shows the sum as "N songs in this mix" and disables **Create game** at 0. On any error (for example `PGRST202` before migration 052 is applied) the page shows no count and blocks nothing. `POST /games` itself does not check the pool.
+The page sums `song_count` over the rows whose `decade` is one of the picked decades (any, when none is picked; `null` matches none) and whose `genre_ids` include a picked genre (`frontend/src/lib/songPool.ts`). It never shows the sum (the maintainer, 2026-11-28): at 0 the bottom bar says "No songs in this mix. Try more genres or years." and **Create game** is off; below 20 songs it says "Only a few songs in this mix."; from 20 songs on the line is empty. On any error (for example `PGRST202` before migration 052 is applied) the page warns of nothing and blocks nothing. `POST /games` itself does not check the pool.
 
 ### 3.3 `POST /rest/v1/rpc/game_setlist`
 

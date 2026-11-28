@@ -176,7 +176,8 @@ export function getCachedGenres(): Genre[] | null {
   return cachedGenres;
 }
 
-// The create page's song count (issue #375): song_pool_counts() (migration 052)
+// The counts behind the create page's empty-mix and small-mix warnings (issue
+// #375; the page shows no song count): song_pool_counts() (migration 052)
 // returns the playable catalog grouped by decade and genre set, about a hundred
 // rows, so the page counts any genre + decade mix itself as the host taps
 // (lib/songPool.ts) instead of asking the server on every tap. Read direct from

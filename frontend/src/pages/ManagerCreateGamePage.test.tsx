@@ -914,8 +914,8 @@ describe("ManagerCreateGamePage tabs", () => {
   });
 });
 
-// Pick artists: the third tab. Made-up names only. Nothing on
-// the tab is a song count: its numbers are numbers of artists and names.
+// Pick artists: the third tab. Made-up names only. Nothing on the tab is a
+// song count or a number of names: its numbers count the artists ticked.
 describe("ManagerCreateGamePage Pick artists", () => {
   const ROCK = { id: "g1", name: "Rock", slug: "rock" };
   const ARTISTS: PickableArtist[] = Array.from({ length: 12 }, (_, i) => ({
