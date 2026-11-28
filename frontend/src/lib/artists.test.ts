@@ -243,7 +243,7 @@ describe("fetchArtistPickStatus", () => {
 
 describe("filterArtists", () => {
   const LIST: PickableArtist[] = [
-    artist("Zedd Mountain"),
+    artist("Zedquorble Mountain"),
     artist("נוב", "he", ["nob", "nov band"]),
     artist("Zed"),
     artist("Nia Quillfeather"),
@@ -282,7 +282,7 @@ describe("filterArtists", () => {
       LIST.map((a) => ({ artist: a, viaAlias: null })),
     );
     expect(names(filterArtists(LIST, "", "en"))).toEqual([
-      "Zedd Mountain",
+      "Zedquorble Mountain",
       "Zed",
       "Nia Quillfeather",
       "Salt",
@@ -293,7 +293,11 @@ describe("filterArtists", () => {
   });
 
   it("searches every name whatever kind is chosen", () => {
-    expect(names(filterArtists(LIST, "zed", "film"))).toEqual(["Zedd Mountain", "Zed", "Zed Band"]);
+    expect(names(filterArtists(LIST, "zed", "film"))).toEqual([
+      "Zedquorble Mountain",
+      "Zed",
+      "Zed Band",
+    ]);
   });
 
   it("finds each whole name in a query of several words", () => {
@@ -301,7 +305,13 @@ describe("filterArtists", () => {
       { artist: LIST[1], viaAlias: null },
       { artist: LIST[2], viaAlias: null },
     ]);
-    expect(names(filterArtists(LIST, "salt and lamp", "all"))).toEqual(["Salt", "Lamp"]);
+    // Salt and Lamp by the word rule; Salt Lamp by the loose rule ("and" is
+    // left out, so "salt and lamp" reads "saltlamp").
+    expect(names(filterArtists(LIST, "salt and lamp", "all"))).toEqual([
+      "Salt",
+      "Lamp",
+      "Salt Lamp",
+    ]);
   });
 
   it("reads a comma as a space between whole names", () => {
@@ -311,7 +321,11 @@ describe("filterArtists", () => {
 
   it("keeps the plain rule for a query of one word", () => {
     expect(filterArtists(LIST, "ונוב", "all")).toEqual([]);
-    expect(names(filterArtists(LIST, "zed", "all"))).toEqual(["Zedd Mountain", "Zed", "Zed Band"]);
+    expect(names(filterArtists(LIST, "zed", "all"))).toEqual([
+      "Zedquorble Mountain",
+      "Zed",
+      "Zed Band",
+    ]);
   });
 
   it("lists each row once, in the list's order", () => {
@@ -334,5 +348,69 @@ describe("filterArtists", () => {
     expect(names(filterArtists(list, "נ״ב", "all"))).toEqual(['נ"ב']);
     expect(names(filterArtists(list, "ג'וב", "all"))).toEqual(["ג׳וב"]);
     expect(filterArtists(list, "ג׳ובי", "all")).toEqual([{ artist: list[2], viaAlias: "ג'ובי" }]);
+  });
+});
+
+// The loose rule: the same letters and digits, whatever the punctuation, the
+// spaces and an "and" or "&" between them. Made-up names only.
+describe("filterArtists, however the punctuation is typed", () => {
+  const LOOSE: PickableArtist[] = [
+    artist("Zed's Band"),
+    artist("Salt, Lamp & Co"),
+    artist("Kettle-9", "en", ["kettle 9 orchestra"]),
+    artist("T.O.B."),
+    artist("Nia + the Lamps"),
+    artist("נוב", "he", ["n.o.v. band"]),
+  ];
+
+  it("finds a name typed without its punctuation", () => {
+    expect(filterArtists(LOOSE, "zeds band", "all")).toEqual([
+      { artist: LOOSE[0], viaAlias: null },
+    ]);
+    expect(names(filterArtists(LOOSE, "kettle 9", "all"))).toEqual(["Kettle-9"]);
+    expect(names(filterArtists(LOOSE, "tob", "all"))).toEqual(["T.O.B."]);
+  });
+
+  it("reads an & or an and between the words as nothing", () => {
+    for (const typed of ["salt lamp co", "salt lamp and co", "salt lamp"]) {
+      expect(filterArtists(LOOSE, typed, "all")).toEqual([{ artist: LOOSE[1], viaAlias: null }]);
+    }
+    expect(names(filterArtists(LOOSE, "nia and the lamps", "all"))).toEqual(["Nia + the Lamps"]);
+  });
+
+  it("finds an alias typed without its punctuation and says which alias", () => {
+    expect(filterArtists(LOOSE, "nov band", "all")).toEqual([
+      { artist: LOOSE[5], viaAlias: "n.o.v. band" },
+    ]);
+  });
+
+  it("lets a loose match of the name win over a plain match of an alias", () => {
+    // "kettle 9 orchestra" holds "kettle 9" as typed, but the name comes first.
+    expect(filterArtists(LOOSE, "kettle 9", "all")).toEqual([{ artist: LOOSE[2], viaAlias: null }]);
+  });
+
+  it("finds Hebrew names without their marks", () => {
+    const list = [artist("זד״ק", "he"), artist('נ"ב', "he")];
+    expect(names(filterArtists(list, "זדק", "all"))).toEqual(["זד״ק"]);
+    expect(names(filterArtists(list, "נב", "all"))).toEqual(['נ"ב']);
+  });
+
+  it("keeps the list's order across the rules", () => {
+    // Salt, Lamp & Co by the loose rule, Lamp Co by the plain one.
+    const list = [...LOOSE, artist("Lamp Co")];
+    expect(names(filterArtists(list, "lamp co", "all"))).toEqual(["Salt, Lamp & Co", "Lamp Co"]);
+  });
+
+  it("finds nothing new for an & or an and alone", () => {
+    // Only what the plain rule finds: the names and aliases that hold the text.
+    expect(names(filterArtists(LOOSE, "&", "all"))).toEqual(["Salt, Lamp & Co"]);
+    expect(names(filterArtists(LOOSE, " and ", "all"))).toEqual(["Zed's Band", "נוב"]);
+    expect(filterArtists(LOOSE, "and &", "all")).toEqual([]);
+  });
+
+  it("uses the plain rule only when the loose text is shorter than 2 characters", () => {
+    // "z'" reads "z" loosely, which would find Zed's Band.
+    expect(filterArtists(LOOSE, "z'", "all")).toEqual([]);
+    expect(filterArtists(LOOSE, "-", "all")).toEqual([{ artist: LOOSE[2], viaAlias: null }]);
   });
 });

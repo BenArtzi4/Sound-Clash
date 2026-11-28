@@ -133,6 +133,21 @@ function normalise(text: string): string {
   return text.replace(/״/g, '"').replace(/׳/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+// The loose reading of a normalised text: without the words "and" and "&",
+// then only its letters and digits, in any script (spaces go too). "Salt,
+// Lamp & Co" and "salt lamp and co" both read "saltlampco".
+function loose(normalised: string): string {
+  return normalised
+    .split(" ")
+    .filter((word) => word !== "and" && word !== "&")
+    .join(" ")
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+// A loose text shorter than this finds nothing by the loose rule (an "and"
+// alone reads as nothing, which every name would hold).
+const LOOSE_MIN = 2;
+
 // The words of a normalised text for the whole-name rule, where a comma is a
 // space too ("zed, נוב" is the words zed and נוב).
 function wordsOf(normalised: string): string[] {
@@ -164,11 +179,16 @@ function standsIn(nameWords: readonly string[], typedWords: readonly string[]): 
 /**
  * The artists to show for the search box and the kind chip, in the list's
  * order. An empty search shows the chosen kind ("all" = every artist). A search
- * looks in every name whatever the chip: a row matches when its name holds the
- * text, else when one of its aliases does (viaAlias = the first such alias).
- * When the text has two or more words, a row also matches when its whole name
- * is a run of those words ("zed ונוב" finds Zed and נוב); aliases do not take
- * part in that rule.
+ * looks in every name whatever the chip. A row matches, in this order:
+ *   1. when its name holds the text;
+ *   2. when its name holds the text loosely: the same letters and digits,
+ *      whatever the punctuation and spaces and an "and" or "&" ("zeds band"
+ *      finds Zed's Band, "salt lamp and co" finds Salt, Lamp & Co);
+ *   3. when one of its aliases holds the text (viaAlias = the first such alias);
+ *   4. when one of its aliases holds it loosely (viaAlias = the first such);
+ *   5. when the text has two or more words, when its whole name is a run of
+ *      those words ("zed ונוב" finds Zed and נוב); aliases do not take part.
+ * The loose rules (2 and 4) need 2 or more letters or digits in the text.
  */
 export function filterArtists(
   list: readonly PickableArtist[],
@@ -183,14 +203,19 @@ export function filterArtists(
   }
   const typedWords = wordsOf(typed);
   const byWords = typedWords.length >= 2;
+  const typedLoose = loose(typed);
+  const byLoose = typedLoose.length >= LOOSE_MIN;
+  const holdsLoosely = (normalised: string) => byLoose && loose(normalised).includes(typedLoose);
   const found: ArtistMatch[] = [];
   for (const artist of list) {
     const name = normalise(artist.name);
-    if (name.includes(typed)) {
+    if (name.includes(typed) || holdsLoosely(name)) {
       found.push({ artist, viaAlias: null });
       continue;
     }
-    const alias = artist.aliases.find((spelling) => normalise(spelling).includes(typed));
+    const alias =
+      artist.aliases.find((spelling) => normalise(spelling).includes(typed)) ??
+      (byLoose ? artist.aliases.find((spelling) => holdsLoosely(normalise(spelling))) : undefined);
     if (alias !== undefined) {
       found.push({ artist, viaAlias: alias });
       continue;
