@@ -67,6 +67,7 @@ async function readEveryPage(): Promise<PickableArtist[]> {
       .range(from, from + PAGE_SIZE - 1);
     throwOnRpcError(error);
     if (!Array.isArray(data)) throw new Error("list_pickable_artists did not answer a list");
+    const before = list.length;
     for (const row of data as PickableArtistRow[]) {
       // The server's order is total, so pages do not overlap. This only
       // guards against a catalog that changed between two page reads.
@@ -80,6 +81,10 @@ async function readEveryPage(): Promise<PickableArtist[]> {
       });
     }
     if (data.length < PAGE_SIZE) return list;
+    // A full page with no new name means the range is not honoured (the same
+    // rows again): stop with what we have instead of asking forever. A short
+    // list is safe, because POST /games checks the choice on the server.
+    if (list.length === before) return list;
   }
 }
 

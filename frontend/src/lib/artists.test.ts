@@ -123,6 +123,21 @@ describe("loadPickableArtists", () => {
     ]);
   });
 
+  it("stops when a full page adds no new name, even if the range is ignored", async () => {
+    // A server that ignores the range sends the same 1,000 rows on every call.
+    // The error after a few calls only keeps a broken loop from running forever.
+    const samePage = generatedRows(1, 1000);
+    supabaseMocks.range.mockImplementation(async () =>
+      ranges().length > 5
+        ? { data: null, error: { message: "too many pages" } }
+        : { data: samePage, error: null },
+    );
+    const list = await loadPickableArtists();
+    expect(list).toHaveLength(1000);
+    expect(list[999]!.name).toBe("Artist 1000");
+    expect(ranges()).toHaveLength(2);
+  });
+
   it("keeps only the first row of each artist key across pages", async () => {
     servePages(
       { data: generatedRows(1, 1000), error: null },
