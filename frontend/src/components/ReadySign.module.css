@@ -1,0 +1,75 @@
+/* The sound bars: the four bars of the Sound Clash mark, standing on one base
+   line in a 24 px box. They light up one by one as an artist game gets closer
+   to ready, and all four turn green when it is. */
+.sign {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 3px;
+  height: 24px;
+}
+
+.bar {
+  display: block;
+  width: 5px;
+  border-radius: 1.5px;
+  background-color: var(--border-strong);
+  transform-origin: bottom;
+  transition: background-color var(--dur-state) var(--ease-move);
+}
+
+.bar:nth-child(1) {
+  height: 12px;
+}
+
+.bar:nth-child(2) {
+  height: 18px;
+}
+
+.bar:nth-child(3) {
+  height: 9px;
+}
+
+.bar:nth-child(4) {
+  height: 15px;
+}
+
+.bar[data-lit="true"] {
+  background-color: var(--bone);
+}
+
+.sign[data-ready="true"] .bar {
+  background-color: var(--positive);
+}
+
+/* The one keyframe animation of the feature: when the game turns ready, the
+   bars jump once, each 50 ms after the one before. The site's reduced-motion
+   rule (styles.css) zeroes its duration and its delays, so only the colour
+   change is left. */
+.jump .bar {
+  animation: ready-jump 420ms var(--ease-arrive) both;
+}
+
+.jump .bar:nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.jump .bar:nth-child(3) {
+  animation-delay: 100ms;
+}
+
+.jump .bar:nth-child(4) {
+  animation-delay: 150ms;
+}
+
+@keyframes ready-jump {
+  0% {
+    transform: scaleY(1);
+  }
+  40% {
+    transform: scaleY(1.35);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
