@@ -44,45 +44,55 @@ describe("MusicSourceSwitch", () => {
     expect(MUSIC_SOURCE_TABS.map((t) => [t.id, t.label, t.to])).toEqual([
       ["genres", "Genres", "/manager/create"],
       ["list", "My own list", "/manager/create/list"],
+      ["artists", "Pick artists", "/manager/create/artists"],
     ]);
 
     const tablist = screen.getByRole("tablist");
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Genres", "My own list"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Genres", "My own list", "Pick artists"]);
     expect(tablist).toContainElement(tabs[0] ?? null);
 
     const genres = screen.getByTestId("music-source-genres");
     const list = screen.getByTestId("music-source-list");
+    const artists = screen.getByTestId("music-source-artists");
     expect(genres).toHaveAttribute("aria-selected", "false");
     expect(list).toHaveAttribute("aria-selected", "true");
+    expect(artists).toHaveAttribute("aria-selected", "false");
     // Only the open tab is in the tab order, and it controls the panel.
     expect(genres).toHaveAttribute("tabindex", "-1");
     expect(list).toHaveAttribute("tabindex", "0");
+    expect(artists).toHaveAttribute("tabindex", "-1");
     expect(list).toHaveAttribute("aria-controls", "panel");
     expect(list).toHaveAttribute("id", "panel-list");
+    expect(artists).not.toHaveAttribute("aria-controls");
 
     // The light copy of the labels, clipped to the open tab.
     const copy = slider(container);
-    expect(copy).toHaveAttribute("data-n", "2");
+    expect(copy).toHaveAttribute("data-n", "3");
     expect(copy).toHaveAttribute("data-i", "1");
-    expect(copy).toHaveTextContent("GenresMy own list");
+    expect(copy).toHaveTextContent("GenresMy own listPick artists");
   });
 
-  it("counts three tabs when it is given three", () => {
-    const three: readonly MusicSourceTab[] = [
-      ...MUSIC_SOURCE_TABS,
-      { id: "artists", label: "Pick artists", to: "/manager/create/artists" },
-    ];
-    const { container } = renderSwitch("/manager/create/artists", three);
-    expect(screen.getAllByRole("tab")).toHaveLength(3);
-    expect(slider(container)).toHaveAttribute("data-n", "3");
+  it("opens Pick artists at /manager/create/artists", () => {
+    const { container } = renderSwitch("/manager/create/artists");
+    expect(screen.getByTestId("music-source-artists")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("music-source-artists")).toHaveAttribute("id", "panel-artists");
     expect(slider(container)).toHaveAttribute("data-i", "2");
+  });
+
+  it("counts two tabs when it is given two", () => {
+    const two = MUSIC_SOURCE_TABS.slice(0, 2);
+    const { container } = renderSwitch("/manager/create/list", two);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(slider(container)).toHaveAttribute("data-n", "2");
+    expect(slider(container)).toHaveAttribute("data-i", "1");
   });
 
   it("opens the next tab with the arrow keys, and wraps", async () => {
     const { container } = renderSwitch();
     const genres = screen.getByTestId("music-source-genres");
     const list = screen.getByTestId("music-source-list");
+    const artists = screen.getByTestId("music-source-artists");
     genres.focus();
 
     fireEvent.keyDown(genres, { key: "ArrowRight" });
@@ -93,13 +103,22 @@ describe("MusicSourceSwitch", () => {
     // A tab change replaces the address, so Back leaves the Host page.
     expect(screen.getByTestId("how")).toHaveTextContent("REPLACE");
 
-    // Past the last tab: back to the first.
     fireEvent.keyDown(list, { key: "ArrowRight" });
+    expect(await screen.findByText("/manager/create/artists")).toBeInTheDocument();
+    expect(artists).toHaveFocus();
+    expect(slider(container)).toHaveAttribute("data-i", "2");
+
+    // Past the last tab: back to the first.
+    fireEvent.keyDown(artists, { key: "ArrowRight" });
     expect(await screen.findByText("/manager/create")).toBeInTheDocument();
     expect(genres).toHaveFocus();
 
     // Before the first tab: on to the last.
     fireEvent.keyDown(genres, { key: "ArrowLeft" });
+    expect(await screen.findByText("/manager/create/artists")).toBeInTheDocument();
+    expect(artists).toHaveFocus();
+
+    fireEvent.keyDown(artists, { key: "ArrowLeft" });
     expect(await screen.findByText("/manager/create/list")).toBeInTheDocument();
     expect(list).toHaveFocus();
 
@@ -117,6 +136,10 @@ describe("MusicSourceSwitch", () => {
     expect(screen.getByTestId("music-source-list")).toHaveAttribute(
       "href",
       "/manager/create/list?test=1",
+    );
+    expect(screen.getByTestId("music-source-artists")).toHaveAttribute(
+      "href",
+      "/manager/create/artists?test=1",
     );
 
     fireEvent.click(screen.getByTestId("music-source-list"));

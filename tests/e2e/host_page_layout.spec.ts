@@ -73,6 +73,7 @@ test("the fixed line and each switch label stay on one line", async ({ page }) =
     page.getByText("Choose how to pick the songs", { exact: true }),
     page.getByTestId("music-source-genres"),
     page.getByTestId("music-source-list"),
+    page.getByTestId("music-source-artists"),
   ];
   for (const target of targets) {
     await expect(target).toBeVisible();
@@ -80,7 +81,7 @@ test("the fixed line and each switch label stay on one line", async ({ page }) =
     expect(m, `"${m.text}" stays on one line`).toEqual({ lines: 1, overflows: false, text: m.text });
   }
   // Each switch label keeps its 44 px row.
-  for (const id of ["music-source-genres", "music-source-list"]) {
+  for (const id of ["music-source-genres", "music-source-list", "music-source-artists"]) {
     const box = await page.getByTestId(id).boundingBox();
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
   }

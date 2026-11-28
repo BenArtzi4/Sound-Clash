@@ -773,7 +773,7 @@ Read-only. `CREATE OR REPLACE` plus re-runnable `REVOKE EXECUTE ... FROM PUBLIC`
 
 ### Callers
 
-- The create page's Pick artists tab, direct through Supabase PostgREST (plan PR 2, not built yet). PostgREST applies `db-max-rows` (1,000 on hosted Supabase) to a set-returning RPC, so the browser must read the list in pages (`.range()` until a short page) or it is cut silently once the catalog passes 1,000 names.
+- The Host page's Pick artists tab, direct through Supabase PostgREST (`loadPickableArtists()` in `frontend/src/lib/artists.ts`, the first time the tab opens). PostgREST applies `db-max-rows` (1,000 on hosted Supabase) to a set-returning RPC, so the browser must read the list in pages (`.range()` until a short page) or it is cut silently once the catalog passes 1,000 names.
 
 ## 3p. `artist_pick_status`: ready plus a coarse level for a choice of artists
 
@@ -811,7 +811,7 @@ Read-only. `CREATE OR REPLACE` plus re-runnable `REVOKE EXECUTE ... FROM PUBLIC`
 
 ### Callers
 
-- The create page's Pick artists tab, direct through Supabase PostgREST, as the host ticks (plan PR 2, not built yet).
+- The Host page's Pick artists tab, direct through Supabase PostgREST (`fetchArtistPickStatus()` in `frontend/src/lib/artists.ts`, from `hooks/useArtistPickStatus.ts`): once when the tab opens, then 150 ms after the host's last tick.
 - FastAPI `POST /games` with artists, as the service role, before it creates the game (plan Task 2); `save_game_artists` (§3q) checks it again itself.
 
 ### Cost
@@ -1227,8 +1227,8 @@ nothing and counts zero.
 | `save_game_setlist` | ❌ | ✅ | FastAPI POST /games with a list, and `save_game_artists` (POST /games with artists) |
 | `pick_next_pool_song` | ❌ | ✅ | Internal call from `select_next_song` + `peek_next_song` for a custom setlist game. No HTTP caller. |
 | `record_song_demand` | ❌ | ✅ | FastAPI POST /games with a list, for the lines it could not match |
-| `list_pickable_artists` | ✅ (no token; read-only: artist names, kinds and spellings, no count) | ✅ | Browser (create page's Pick artists tab, plan PR 2) |
-| `artist_pick_status` | ✅ (no token; read-only: ready plus a level, no count) | ✅ | Browser (Pick artists tab, plan PR 2) and FastAPI POST /games with artists |
+| `list_pickable_artists` | ✅ (no token; read-only: artist names, kinds and spellings, no count) | ✅ | Browser (Host page's Pick artists tab, `lib/artists.ts`) |
+| `artist_pick_status` | ✅ (no token; read-only: ready plus a level, no count) | ✅ | Browser (Pick artists tab, `hooks/useArtistPickStatus.ts`) and FastAPI POST /games with artists |
 | `save_game_artists` | ❌ | ✅ | FastAPI POST /games with artists |
 | `artist_game_rule` | ❌ | ✅ | Internal call from `artist_pick_status` + `save_game_artists`. No HTTP caller. |
 | `pickable_credits` | ❌ | ✅ | Internal call from `list_pickable_artists`, `artist_pick_status` + `save_game_artists`. No HTTP caller. |

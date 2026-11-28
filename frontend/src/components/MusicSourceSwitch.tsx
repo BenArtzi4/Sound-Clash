@@ -19,6 +19,7 @@ export interface MusicSourceTab {
 export const MUSIC_SOURCE_TABS: readonly MusicSourceTab[] = [
   { id: "genres", label: "Genres", to: "/manager/create" },
   { id: "list", label: "My own list", to: "/manager/create/list" },
+  { id: "artists", label: "Pick artists", to: "/manager/create/artists" },
 ];
 
 interface Props {

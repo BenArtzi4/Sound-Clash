@@ -92,6 +92,23 @@ describe("HowToPlayPage", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("says a host can choose the artists, after the playlist question", () => {
+    render(
+      <MemoryRouter>
+        <HowToPlayPage />
+      </MemoryRouter>,
+    );
+    const question = screen.getByText("Can I choose the artists?");
+    expect(question.tagName.toLowerCase()).toBe("dt");
+    expect(question.nextElementSibling).toHaveTextContent(
+      /^Yes\. On the Host page choose Pick artists and tick the artists you want\. When the bars turn green, the game is ready\. It plays songs by those artists only\.$/,
+    );
+    const playlist = screen.getByText("Can I play my own playlist?");
+    expect(
+      playlist.compareDocumentPosition(question) & playlist.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("renders the hero image near the top", () => {
     render(
       <MemoryRouter>

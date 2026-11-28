@@ -145,6 +145,7 @@ A separate manager action, independent of round and buzz state.
 ## 5. Song Selection
 
 - Songs come from the `songs` catalog. Manager picks `selected_genres` at game-creation time.
+- **Pick artists.** Instead of genres, the host can tick artists on the Host page's Pick artists tab. The game then plays only songs by those artists, and it can be created only once the choice is big enough in songs and in artists (`artist_game_rule`, `rpc-functions.md §3m`); the server checks the choice again when the game is created.
 - **Start game** and **Next round** draw a song from the selected genres and decades. Songs already played in the game and videos flagged unavailable are excluded.
 - **Genre balance.** The picker credits every selected genre on a candidate song and checks how that pick would change the spread between genres that still have songs. It prefers a spread of at most two balance units. If none can meet that goal, it uses the smallest available spread. An Israeli Covers round counts as two units, so covers get roughly half the turns of another genre in a mix. A covers-only game uses the full cover pool.
 - **Genre variety.** The picker draws one of the allowed genres at random, giving genres heard in the previous round half weight. The same genre can still play consecutively. A song tagged in several genres is eligible through any of its selected tags.

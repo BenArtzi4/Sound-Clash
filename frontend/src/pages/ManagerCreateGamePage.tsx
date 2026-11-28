@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -19,6 +20,7 @@ import {
 import type { SetlistPanelState } from "../components/SetlistPanel";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../context/useToast";
+import { useArtistPickStatus } from "../hooks/useArtistPickStatus";
 import { usePrewarmBackend, useSlowPending } from "../hooks/useBackendWarmup";
 import {
   ApiError,
@@ -28,19 +30,25 @@ import {
   loadSongPool,
   type CreateGameBody,
 } from "../lib/api";
-import { trackGameCreated, trackSetlistGameCreated } from "../lib/funnel";
+import { loadPickableArtists } from "../lib/artists";
+import { trackArtistGameCreated, trackGameCreated, trackSetlistGameCreated } from "../lib/funnel";
 import { setManagerToken } from "../lib/managerToken";
 import { prefetchQuietly, whenIdle } from "../lib/preloadError";
 import { countSongsInMix, describeMix, type MixTone } from "../lib/songPool";
-import type { Genre, SongPoolCell } from "../lib/types";
+import type { Genre, PickableArtist, SongPoolCell } from "../lib/types";
 import { AgreeNote } from "../components/LegalLinks";
 import { Logo } from "../components/Logo";
 import styles from "./ManagerCreateGamePage.module.css";
 
-// "My own list" is its own chunk, so the page's first load does not grow: the
-// page fetches it while idle (below), and React.lazy uses the same import.
+// "My own list" and "Pick artists" are their own chunks, so the page's first
+// load does not grow: the page fetches them while idle (below), and React.lazy
+// uses the same imports. Pick artists' chunk holds its panel and its part of
+// the bottom bar (the sound bars and the lines, Ruling P5).
 const loadSetlistPanel = () => import("../components/SetlistPanel");
 const SetlistPanel = lazy(() => loadSetlistPanel().then((m) => ({ default: m.SetlistPanel })));
+const loadArtistTab = () => import("../components/ArtistTab");
+const ArtistPanel = lazy(() => loadArtistTab().then((m) => ({ default: m.ArtistPanel })));
+const ArtistReadyLine = lazy(() => loadArtistTab().then((m) => ({ default: m.ArtistReadyLine })));
 
 const PASTE_LINE = "Paste your songs to start.";
 
@@ -64,6 +72,10 @@ const PANEL_ID = "music-source-panel";
 
 function tabIndex(id: MusicSource): number {
   return MUSIC_SOURCE_TABS.findIndex((t) => t.id === id);
+}
+
+function tabPath(id: MusicSource): string {
+  return MUSIC_SOURCE_TABS[tabIndex(id)]?.to ?? "/manager/create";
 }
 
 // Decades are stored as their start year (the 80s = 1980); the picker floors a
@@ -178,6 +190,13 @@ export function ManagerCreateGamePage() {
   const [songPool, setSongPool] = useState<SongPoolCell[] | null>(null);
   // My own list: the pasted text and its check, kept while another tab is open.
   const [setlist, setSetlist] = useState<SetlistPanelState>(EMPTY_LIST);
+  // Pick artists: the ticked keys (the newest last), kept while another tab is
+  // open, and the names, read the first time the tab opens (never on another
+  // tab); a failed read shows Try again, which bumps artistsTry.
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [artists, setArtists] = useState<PickableArtist[] | null>(null);
+  const [artistsFailed, setArtistsFailed] = useState(false);
+  const [artistsTry, setArtistsTry] = useState(0);
   // The tab on screen, and the side the last change came from: none for the
   // page's first content (it does not animate in), "back" when the new tab is
   // left of the old one. Updated during render, so the new content's first
@@ -188,6 +207,12 @@ export function ManagerCreateGamePage() {
   if (tab && tab.id !== shown.id) {
     setShown({ id: tab.id, dir: tabIndex(tab.id) < tabIndex(shown.id) ? "back" : "fwd" });
   }
+  const onList = shown.id === "list";
+  const onArtists = shown.id === "artists";
+  // Nothing of Pick artists is read before its tab has been open (Ruling P2).
+  const [artistsOpened, setArtistsOpened] = useState(onArtists);
+  if (onArtists && !artistsOpened) setArtistsOpened(true);
+  const pick = useArtistPickStatus(artistsOpened ? chosen : null);
 
   // On a phone Quick start's row is wider than the screen: each side that
   // hides more mixes gets a fade and an arrow (host-music-choices section 7).
@@ -249,12 +274,32 @@ export function ManagerCreateGamePage() {
   // App.tsx requests the same chunk — Vite dedupes it), and the route
   // transition never has to wait on a cold import. Same pattern as
   // JoinTeamPage's TeamGameplayPage prefetch.
-  // My own list's code is fetched the same way once the page is idle, so its
-  // tab opens with no wait; a failed fetch must not reload the page.
+  // My own list's and Pick artists' code is fetched the same way once the page
+  // is idle, so their tabs open with no wait; a failed fetch must not reload
+  // the page. Only the code: Pick artists' names are read when it opens.
   useEffect(() => {
     void import("./ManagerConsolePage");
-    return whenIdle(() => void prefetchQuietly(loadSetlistPanel));
+    return whenIdle(() => {
+      void prefetchQuietly(loadSetlistPanel);
+      void prefetchQuietly(loadArtistTab);
+    });
   }, []);
+
+  useEffect(() => {
+    if (!artistsOpened) return;
+    let cancelled = false;
+    void loadPickableArtists().then(
+      (list) => {
+        if (!cancelled) setArtists(list);
+      },
+      () => {
+        if (!cancelled) setArtistsFailed(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [artistsOpened, artistsTry]);
 
   useEffect(() => {
     let cancelled = false;
@@ -293,17 +338,22 @@ export function ManagerCreateGamePage() {
   const mix = songCount === null ? null : describeMix(songCount);
   // An empty mix would create a game whose first Start fails (issue #375).
   const mixEmpty = songCount === 0;
-  const onList = shown.id === "list";
   // A list game needs a check of exactly this text (an edit clears it) with
-  // songs to play, and no check running.
+  // songs to play, and no check running. An artist game needs the newest
+  // status to say ready for the ticked artists, with no question waiting
+  // (Ruling P3); the server checks the choice again.
+  const artistsReady = pick.fresh && pick.status?.ready === true && !pick.pending && !pick.failed;
   const canCreate =
     !busy &&
     (onList
       ? !setlist.checking && (setlist.check?.pool_size ?? 0) > 0
-      : selected.size > 0 && !mixEmpty);
+      : onArtists
+        ? artistsReady
+        : selected.size > 0 && !mixEmpty);
 
   // The bottom bar says what to do next on the open tab, then what the game
-  // holds; the same tones on both tabs.
+  // holds; the same tones on Genres and My own list. Pick artists has no song
+  // count and no tone: its sound bars say how close the game is.
   let status: ReactNode = mix?.text;
   let tone: MixTone | undefined = mix?.tone;
   if (onList) {
@@ -316,6 +366,17 @@ export function ManagerCreateGamePage() {
     ) : (
       <Suspense fallback={PASTE_LINE}>
         <PasteStatus text={setlist.text} />
+      </Suspense>
+    );
+  } else if (onArtists) {
+    // The sound bars and the lines, mounted only on this tab (never hidden
+    // with CSS: showing a hidden sign again would replay its jump). Until
+    // their chunk is in, the line keeps its place, empty, as while the names
+    // load.
+    tone = undefined;
+    status = (
+      <Suspense fallback={null}>
+        <ArtistReadyLine count={chosen.length} namesIn={artists !== null} pick={pick} />
       </Suspense>
     );
   } else if (selected.size === 0) {
@@ -368,10 +429,13 @@ export function ManagerCreateGamePage() {
     e.preventDefault();
     if (!canCreate) return;
     const listCheck = setlist.check;
-    // A list game sends the text exactly as pasted.
+    const artistKeys = chosen;
+    // A list game sends the text exactly as pasted; an artist game the keys.
     const body: CreateGameBody = onList
       ? { setlist: { text: setlist.text } }
-      : { selected_genres: Array.from(selected), selected_decades: Array.from(selectedDecades) };
+      : onArtists
+        ? { artists: { names: artistKeys } }
+        : { selected_genres: Array.from(selected), selected_decades: Array.from(selectedDecades) };
     setBusy(true);
     try {
       const game = await createGame(body, { testRun });
@@ -382,6 +446,8 @@ export function ManagerCreateGamePage() {
         if (counts) {
           trackSetlistGameCreated(counts.list_songs, counts.list_songs + counts.same_artist_songs);
         }
+      } else if (onArtists) {
+        trackArtistGameCreated(artistKeys.length);
       } else {
         trackGameCreated(selected.size, selectedDecades.size);
       }
@@ -396,6 +462,8 @@ export function ManagerCreateGamePage() {
       // A refusal of the list itself (setlist_empty when the catalog changed
       // since the check, ...) makes the check wrong: Create turns off and the
       // same text can be checked again. Any other failure keeps the check.
+      // A refused artist choice (artists_not_enough) shows the server's
+      // message and keeps the ticks; the next tick asks the status again.
       if (err instanceof ApiError && err.code.startsWith("setlist_")) {
         setSetlist((s) => ({ ...s, check: null }));
       }
@@ -546,6 +614,40 @@ export function ManagerCreateGamePage() {
     </>
   );
 
+  // Chromium and Firefox submit a form on Enter in a checkbox or a radio, so
+  // on Pick artists a stray Enter on a tile or a language chip would create
+  // the game once Create is on: only Create game creates it. Enter on a
+  // button (Show more, a chosen artist) still presses it.
+  function stopEnterInInput(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
+  }
+
+  function retryArtists() {
+    setArtistsFailed(false);
+    setArtistsTry((n) => n + 1);
+  }
+
+  // The names could not load: say so in the panel's place, with Try again
+  // (Ruling P10). Otherwise the panel, a placeholder until its code and the
+  // names are in.
+  const artistsContent = artistsFailed ? (
+    <div className={`${styles.field} ${styles.loadFailed}`} data-testid="artist-load-failed">
+      <p className="muted">Could not load the artists.</p>
+      <button type="button" className="btn" data-testid="artist-retry" onClick={retryArtists}>
+        Try again
+      </button>
+    </div>
+  ) : (
+    <Suspense fallback={<Skeleton height={320} />}>
+      <ArtistPanel
+        artists={artists}
+        chosen={chosen}
+        onChange={setChosen}
+        listTabHref={`${tabPath("list")}${search}`}
+      />
+    </Suspense>
+  );
+
   return (
     <main className={styles.shell}>
       <header>
@@ -569,11 +671,14 @@ export function ManagerCreateGamePage() {
           data-testid="music-source-panel"
           data-first={shown.dir ? undefined : ""}
           data-dir={shown.dir}
+          onKeyDown={onArtists ? stopEnterInInput : undefined}
         >
           {onList ? (
             <Suspense fallback={<Skeleton height={320} />}>
               <SetlistPanel value={setlist} onChange={setSetlist} />
             </Suspense>
+          ) : onArtists ? (
+            artistsContent
           ) : (
             genresContent
           )}
@@ -586,10 +691,17 @@ export function ManagerCreateGamePage() {
           {/* What to do next, then the game's song count, in the bar that
               stays on screen while the host taps, so an empty mix is flagged
               the moment it is picked. Always mounted (empty while the counts
-              load) so screen readers announce each change. */}
+              load) so screen readers announce each change. On Pick artists:
+              the sound bars and the number of artists, no song count. */}
           <p
             className={`${styles.mixCount} ${
-              tone === "empty" ? styles.mixEmpty : tone === "small" ? styles.mixSmall : ""
+              onArtists
+                ? styles.artistBar
+                : tone === "empty"
+                  ? styles.mixEmpty
+                  : tone === "small"
+                    ? styles.mixSmall
+                    : ""
             }`}
             role="status"
             data-testid="mix-count"

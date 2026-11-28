@@ -8,6 +8,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Added
 
+- 2026-11-28: Hosts can build a game from artists they pick: on the Host page choose Pick artists and tick the artists to hear. (PR #TBD)
 - 2026-11-27: **Hosts can play their own song list.** On the Host page, **My own list** takes a pasted list of songs, films or artists, one per line; **Check my list** shows how many are ready to play and which cannot play, and the game plays those songs first, then more by the same artists. During the game the host console shows how many of them are left ("Your songs: 12 of 35 left"), then "Your songs are done. Now: more by the same artists (N left)", and once nothing is left Next round says "All your songs have been played." A short guide shows how to get the song names of a Spotify playlist, and How to play answers "Can I play my own playlist?". (#448)
 - 2026-11-24: The game server can now build a game from a pasted list of songs, films or artists: those songs play first, then more by the same artists. Hosts use it from the Host page's My own list (2026-11-27, above). (#445)
 - 2026-11-22: **A Product Hunt link in the footer.** The footer of Home, How to play, the guide pages, Privacy and Terms now says Sound Clash launched on Product Hunt on 22 November 2026, with a link to its Product Hunt page (opens in a new tab) for questions and ideas. It is a plain text link, so nothing loads from Product Hunt unless you click it. (#433)

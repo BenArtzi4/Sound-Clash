@@ -671,7 +671,7 @@ One round's song, for the host console's score panel (after a refresh) and the T
 
 ### 3.5 `POST /rest/v1/rpc/list_pickable_artists`
 
-The Pick artists tab's list of names (migration 062, `rpc-functions.md §3o`). No arguments, no token: `supabase.rpc("list_pickable_artists")`, from the create page's Pick artists tab (plan PR 2, not built yet).
+The Pick artists tab's list of names (migration 062, `rpc-functions.md §3o`). No arguments, no token: `supabase.rpc("list_pickable_artists")`, from the Host page's Pick artists tab through `loadPickableArtists()` in `frontend/src/lib/artists.ts`, which reads it in pages of 1,000 the first time the tab opens and keeps the names in memory for the life of the page (no browser storage).
 
 **Response 200**: one row per artist the host can tick. Every pickable name is in the list (the server does not cut it), most songs first, then `name` in byte order:
 ```json
@@ -689,7 +689,7 @@ The Pick artists tab's list of names (migration 062, `rpc-functions.md §3o`). N
 
 ### 3.6 `POST /rest/v1/rpc/artist_pick_status`
 
-The Pick artists tab's ready sign for a choice (migration 062, `rpc-functions.md §3p`). No token: `supabase.rpc("artist_pick_status", { p_keys })`, from the create page's Pick artists tab as the host ticks (plan PR 2, not built yet). `POST /games` asks it too before it creates an artist game (§2.2).
+The Pick artists tab's ready sign for a choice (migration 062, `rpc-functions.md §3p`). No token: `supabase.rpc("artist_pick_status", { p_keys })`, from the Host page's Pick artists tab through `fetchArtistPickStatus()` in `frontend/src/lib/artists.ts` (`hooks/useArtistPickStatus.ts`): once when the tab first opens, then 150 ms after the host's last tick; only the newest answer is shown, and Create game stays off until it is in. `POST /games` asks it too before it creates an artist game (§2.2).
 
 **Body**:
 ```json

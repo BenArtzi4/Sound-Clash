@@ -47,7 +47,10 @@ const HOME: SeoPage = home;
 // A tab of a page is the same page: its own address, the page's head (so a
 // tab change keeps the title and the canonical). It has no file of its own;
 // _redirects serves it the SPA shell.
-const TAB_OF: Record<string, string> = { "/manager/create/list": "/manager/create" };
+const TAB_OF: Record<string, string> = {
+  "/manager/create/list": "/manager/create",
+  "/manager/create/artists": "/manager/create",
+};
 
 function normalize(pathname: string): string {
   return pathname.replace(/\/+$/, "") || "/";

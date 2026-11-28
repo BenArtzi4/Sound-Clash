@@ -10,6 +10,7 @@ import {
   getLanding,
   hostInviteUrl,
   joinSource,
+  trackArtistGameCreated,
   trackCta,
   trackGameCreated,
   trackRoute,
@@ -47,6 +48,7 @@ describe("viewName", () => {
     expect(viewName("/how-to-play/")).toBe("/how-to-play");
     expect(viewName("/manager/create")).toBe("/manager/create");
     expect(viewName("/manager/create/list")).toBe("/manager/create/list");
+    expect(viewName("/manager/create/artists")).toBe("/manager/create/artists");
     expect(viewName("/manager/create/nope")).toBe("/other");
     expect(viewName("/hitster-alternative")).toBe("/hitster-alternative");
     expect(viewName("/wp-login.php")).toBe("/other");
@@ -248,5 +250,40 @@ describe("events", () => {
       returning: undefined,
     });
     set.mockRestore();
+  });
+
+  // The number of artists only: no pool size and no song count.
+  it("sends a game from picked artists as game_created with its source and artist count", () => {
+    trackArtistGameCreated(7);
+    trackArtistGameCreated(12);
+    expect(tele.trackEvent.mock.calls).toEqual([
+      ["game_created", { source: "artists", artists_count: 7, returning: false }],
+      ["game_created", { source: "artists", artists_count: 12, returning: true }],
+    ]);
+  });
+
+  it("marks an artist game returning after a list game", () => {
+    trackSetlistGameCreated(5, 30);
+    trackArtistGameCreated(6);
+    expect(tele.trackEvent.mock.calls[1]).toEqual([
+      "game_created",
+      { source: "artists", artists_count: 6, returning: true },
+    ]);
+  });
+
+  it("still counts an artist game when storage is blocked", () => {
+    const proto = Object.getPrototypeOf(window.localStorage) as {
+      getItem: (key: string) => string | null;
+    };
+    const get = vi.spyOn(proto, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    trackArtistGameCreated(5);
+    expect(tele.trackEvent).toHaveBeenCalledWith("game_created", {
+      source: "artists",
+      artists_count: 5,
+      returning: undefined,
+    });
+    get.mockRestore();
   });
 });
