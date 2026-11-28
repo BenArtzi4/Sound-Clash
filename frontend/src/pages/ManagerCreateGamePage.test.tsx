@@ -910,7 +910,7 @@ describe("ManagerCreateGamePage tabs", () => {
   });
 });
 
-// Pick artists (plan Task 6): the third tab. Made-up names only. Nothing on
+// Pick artists: the third tab. Made-up names only. Nothing on
 // the tab is a song count: its numbers are numbers of artists and names.
 describe("ManagerCreateGamePage Pick artists", () => {
   const ROCK = { id: "g1", name: "Rock", slug: "rock" };

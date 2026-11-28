@@ -43,7 +43,7 @@ const EMPTY_CHOSEN = "No artists yet. Tap a name to add it.";
 const EMPTY_SEARCH = "No artist with that name. You can type it in My own list.";
 const LIMIT_TOAST = "200 artists is the most for one game.";
 
-// The page owns `chosen` (Task 6b); here a small holder stands in for it.
+// The page owns `chosen`; here a small holder stands in for it.
 function Holder(props: {
   artists: readonly PickableArtist[] | null;
   initial: readonly string[];

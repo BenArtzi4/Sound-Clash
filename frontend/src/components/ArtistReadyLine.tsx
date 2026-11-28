@@ -41,9 +41,9 @@ function cappedLevel(status: ArtistPickStatus): number {
   return Math.min(status.level, status.levels - 1);
 }
 
-// The rows of the plan's table, checked in this order. A failed check is said
-// as soon as the names are in, even when no answer has ever come back
-// (controller ruling, fix round 1).
+// The rows of the plan's table, checked in this order. A failed check comes
+// before the waiting row once the names are in, so a check that failed before
+// any answer came back is still said, not left as an empty line.
 function barFor(count: number, namesIn: boolean, pick: ArtistPickStatusView): Bar {
   const { status, fresh, failed } = pick;
   const levelsOf = status?.levels ?? 0;

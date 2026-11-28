@@ -1,4 +1,4 @@
-// Pick artists (plan PR 2, Task 7), end to end: the Host page's third tab,
+// Pick artists, end to end: the Host page's third tab,
 // opened straight from its address, ticked up to a ready game, kept across a
 // tab change, then a game whose first round plays one of the chosen artists'
 // songs; and the tab on a 320 px phone.

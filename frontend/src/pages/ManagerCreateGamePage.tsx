@@ -43,7 +43,8 @@ import styles from "./ManagerCreateGamePage.module.css";
 // "My own list" and "Pick artists" are their own chunks, so the page's first
 // load does not grow: the page fetches them while idle (below), and React.lazy
 // uses the same imports. Pick artists' chunk holds its panel and its part of
-// the bottom bar (the sound bars and the lines, Ruling P5).
+// the bottom bar too (the sound bars and the lines): they show only on that
+// tab, so the first load need not carry them.
 const loadSetlistPanel = () => import("../components/SetlistPanel");
 const SetlistPanel = lazy(() => loadSetlistPanel().then((m) => ({ default: m.SetlistPanel })));
 const loadArtistTab = () => import("../components/ArtistTab");
@@ -209,7 +210,9 @@ export function ManagerCreateGamePage() {
   }
   const onList = shown.id === "list";
   const onArtists = shown.id === "artists";
-  // Nothing of Pick artists is read before its tab has been open (Ruling P2).
+  // Nothing of Pick artists is read before its tab has been open: until then
+  // the status hook gets null and asks nothing, so a host who never opens the
+  // tab costs the server nothing.
   const [artistsOpened, setArtistsOpened] = useState(onArtists);
   if (onArtists && !artistsOpened) setArtistsOpened(true);
   const pick = useArtistPickStatus(artistsOpened ? chosen : null);
@@ -340,8 +343,9 @@ export function ManagerCreateGamePage() {
   const mixEmpty = songCount === 0;
   // A list game needs a check of exactly this text (an edit clears it) with
   // songs to play, and no check running. An artist game needs the newest
-  // status to say ready for the ticked artists, with no question waiting
-  // (Ruling P3); the server checks the choice again.
+  // status to say ready for the ticked artists, with no question waiting and
+  // no failed check, so an old or late answer never turns Create on; the
+  // server checks the choice again.
   const artistsReady = pick.fresh && pick.status?.ready === true && !pick.pending && !pick.failed;
   const canCreate =
     !busy &&
@@ -627,9 +631,9 @@ export function ManagerCreateGamePage() {
     setArtistsTry((n) => n + 1);
   }
 
-  // The names could not load: say so in the panel's place, with Try again
-  // (Ruling P10). Otherwise the panel, a placeholder until its code and the
-  // names are in.
+  // The names could not load: say so in the panel's place, with Try again, as
+  // a failed load is not kept and the next try reads the names afresh.
+  // Otherwise the panel, a placeholder until its code and the names are in.
   const artistsContent = artistsFailed ? (
     <div
       className={`${styles.field} ${styles.loadFailed}`}

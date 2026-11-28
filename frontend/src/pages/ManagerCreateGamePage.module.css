@@ -495,7 +495,8 @@
   position: static;
 }
 
-/* Pick artists when the names could not load (Ruling P10). */
+/* Pick artists when the names could not load: Try again keeps its own width
+   at the start of the line, not stretched across the box. */
 .loadFailed {
   align-items: flex-start;
 }
