@@ -1111,6 +1111,22 @@ describe("ManagerCreateGamePage Pick artists", () => {
     expect(createButton()).toBeDisabled();
   });
 
+  it("says so when the first status call fails, and recovers on a later tick", async () => {
+    vi.mocked(fetchArtistPickStatus).mockRejectedValueOnce(new Error("offline"));
+    await openArtists();
+    await waitFor(() =>
+      expect(bar()).toHaveTextContent(/^Could not check\. Try again in a moment\.$/),
+    );
+    expect(sign()).toHaveAttribute("data-ready", "false");
+    expect(lit()).toBe(0);
+    expect(createButton()).toBeDisabled();
+
+    tick(5);
+    await waitFor(() => expect(sign()).toHaveAttribute("data-ready", "true"));
+    expect(bar()).toHaveTextContent("5 artists · Game ready");
+    expect(createButton()).toBeEnabled();
+  });
+
   it("hides the second line at 10 artists", async () => {
     await openArtists();
     tick(9);

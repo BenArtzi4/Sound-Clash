@@ -47,6 +47,30 @@ describe("ArtistReadyLine", () => {
     expect(lit()).toBe(3);
   });
 
+  it("says the check failed even when no answer has come back yet", () => {
+    const neverAnswered: ArtistPickStatusView = {
+      status: null,
+      pending: false,
+      failed: true,
+      fresh: false,
+    };
+    const { rerender } = renderLine(3, neverAnswered);
+    expect(screen.getByTestId("line")).toHaveTextContent(
+      /^Could not check\. Try again in a moment\.$/,
+    );
+    expect(screen.getByTestId("ready-sign")).toHaveAttribute("data-ready", "false");
+    expect(lit()).toBe(0);
+    expect(screen.queryByTestId("ready-hint")).not.toBeInTheDocument();
+
+    // Before the names are in, nothing yet.
+    rerender(
+      <p data-testid="line">
+        <ArtistReadyLine count={0} namesIn={false} pick={neverAnswered} />
+      </p>,
+    );
+    expect(screen.getByTestId("line")).toHaveTextContent(/^$/);
+  });
+
   it("says nothing until the names and an answer are in", () => {
     renderLine(0, READY, false);
     expect(screen.getByTestId("line")).toHaveTextContent(/^$/);

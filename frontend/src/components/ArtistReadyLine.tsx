@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ArtistPickStatusView } from "../hooks/useArtistPickStatus";
 import { RECOMMENDED_ARTISTS } from "../lib/artists";
+import type { ArtistPickStatus } from "../lib/types";
 import { ReadySign } from "./ReadySign";
 import styles from "./ArtistReadyLine.module.css";
 
@@ -35,16 +36,30 @@ function artistsWord(n: number): string {
   return `${n} ${n === 1 ? "artist" : "artists"}`;
 }
 
-// The rows of the plan's table, checked in this order.
+// The fourth bar means ready, so a choice that is not ready stops below it.
+function cappedLevel(status: ArtistPickStatus): number {
+  return Math.min(status.level, status.levels - 1);
+}
+
+// The rows of the plan's table, checked in this order. A failed check is said
+// as soon as the names are in, even when no answer has ever come back
+// (controller ruling, fix round 1).
 function barFor(count: number, namesIn: boolean, pick: ArtistPickStatusView): Bar {
   const { status, fresh, failed } = pick;
-  if (!namesIn || !status) {
-    return { level: 0, levels: status?.levels ?? 0, ready: false, line: null, hint: null };
+  const levelsOf = status?.levels ?? 0;
+  if (!namesIn) return { level: 0, levels: levelsOf, ready: false, line: null, hint: null };
+  if (failed) {
+    return {
+      level: status ? cappedLevel(status) : 0,
+      levels: levelsOf,
+      ready: false,
+      line: "Could not check. Try again in a moment.",
+      hint: null,
+    };
   }
+  if (!status) return { level: 0, levels: levelsOf, ready: false, line: null, hint: null };
   const { levels, minArtists } = status;
-  // The fourth bar means ready, so a choice that is not ready stops below it.
-  const notReady = { level: Math.min(status.level, levels - 1), levels, ready: false, hint: null };
-  if (failed) return { ...notReady, line: "Could not check. Try again in a moment." };
+  const notReady = { level: cappedLevel(status), levels, ready: false, hint: null };
   if (count === 0) {
     return { ...notReady, level: 0, line: `Pick at least ${minArtists} artists to start.` };
   }
