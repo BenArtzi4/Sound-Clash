@@ -47,7 +47,7 @@ export const page: LandingContent = {
         "You want to write your own questions, about music or anything else.",
         "Your class or team is remote. Kahoot! can be hosted over screen sharing or played as a self-paced challenge, while Sound Clash plays the music from the host's device. A remote group can still play over a video call if the host shares their computer's sound, but everyone hears the song with the call's delay.",
         "You want every player to answer on their own screen.",
-        "You need your own song list. Sound Clash has no custom playlists and no way to add songs.",
+        "You need songs that are not in Sound Clash's catalog. A host can paste their own song list in My own list, but only the songs of the list that are in the catalog play, then more by the same artists.",
       ],
     },
     {

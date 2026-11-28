@@ -25,13 +25,14 @@ const SUMMARY =
   "No app, no account, and Sound Clash shows no ads.";
 
 const FACTS = [
-  "Roles: one **host** runs the game from a phone or laptop (picks genres and decades, starts rounds, judges answers); each **team** uses one phone as its buzzer and joins with a 6-letter code or a QR code; an optional **display** (TV, projector or laptop) shows the join QR code, the live scoreboard and the song reveal.",
+  "Roles: one **host** runs the game from a phone or laptop (picks the music, starts rounds, judges answers); each **team** uses one phone as its buzzer and joins with a 6-letter code or a QR code; an optional **display** (TV, projector or laptop) shows the join QR code, the live scoreboard and the song reveal.",
   "The music plays only from the host's device, so the host connects it to a speaker. The display has no sound.",
   `Scoring: correct title +${TITLE_POINTS}, correct artist +${ARTIST_POINTS} (different teams can win each), wrong buzz -${WRONG_BUZZ_PENALTY}. After a correct answer, the next wrong buzz in that round is free. The host can give any team a +${BONUS_POINTS} bonus at any time.`,
   `Soundtrack rounds: for songs from movies, TV shows, games and musicals, teams name the work instead of the song, for +${SOUNDTRACK_POINTS}.`,
   HOME_ABOUT.catalog,
   "The interface is in English; the songs are in English and Hebrew.",
-  "Not supported: your own playlists or songs, Spotify, solo play, accounts. It is built for one room; a remote group can play over a video call if the host shares their computer's sound.",
+  "Music: the host picks genres and decades, pastes their own song list in **My own list** (the songs of the list that are in the catalog play first, then more by the same artists), or ticks artists in **Pick artists**.",
+  "Not supported: songs that are not in the catalog, Spotify, solo play, accounts. It is built for one room; a remote group can play over a video call if the host shares their computer's sound.",
 ];
 
 function page(path: string) {

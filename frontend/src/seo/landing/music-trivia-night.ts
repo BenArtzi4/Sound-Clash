@@ -84,7 +84,7 @@ export const page: LandingContent = {
     {
       question: "Can I use my own playlist?",
       answer:
-        "No. Songs come from the built-in catalog, and you shape the mix with genres and decades. At the end, every team and the host get the setlist with links to listen again.",
+        "Yes, from the built-in catalog of about 1,700 songs. Paste your playlist's song names in My own list: the songs of your list that are in the catalog play first, then more by the same artists. Or shape the mix with genres and decades, or tick the artists you want in Pick artists.",
     },
   ],
   closing: "Your music trivia night is two minutes away",

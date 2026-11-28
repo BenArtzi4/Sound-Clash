@@ -70,7 +70,7 @@ export const page: LandingContent = {
     {
       question: "Which songs will we hear?",
       answer:
-        "Songs from the built-in catalog of about 1,700 English and Hebrew songs, limited to the genres and decades the host picks. You cannot add your own songs or playlists, and there is no Spotify connection.",
+        "Songs from the built-in catalog of about 1,700 English and Hebrew songs. The host picks genres and decades, or pastes their own song list in My own list (the songs of the list that are in the catalog play first, then more by the same artists), or ticks artists in Pick artists. There is no Spotify connection.",
     },
     {
       question: "Is there a solo mode?",
