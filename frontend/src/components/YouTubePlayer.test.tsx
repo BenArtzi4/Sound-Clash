@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createRef, type ComponentProps } from "react";
+import { createRef, type ComponentProps, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { YouTubePlayer, type YouTubePlayerHandle } from "./YouTubePlayer";
 
@@ -66,9 +66,9 @@ function installFakeYT() {
     lastPlayer = instance;
     return instance;
   }
-  (window as unknown as { YT: { Player: unknown } }).YT = {
-    Player: FakePlayer,
-  };
+  const Player = vi.fn(FakePlayer);
+  (window as unknown as { YT: { Player: unknown } }).YT = { Player };
+  return Player;
 }
 
 beforeEach(() => {
@@ -86,11 +86,6 @@ beforeEach(() => {
 // be dispatched manually. In real browsers the iframe genuinely loads once
 // at youtube-nocookie.com and emits `load` itself.
 async function flushIframeLoad(container: HTMLElement): Promise<void> {
-  // Yield to the microtask queue so the effect's `await loadApi()` resolves
-  // and the `addEventListener('load', ...)` call has run before we dispatch.
-  await act(async () => {
-    await Promise.resolve();
-  });
   const iframe = container.querySelector("iframe");
   if (!iframe) return;
   await act(async () => {
@@ -417,6 +412,27 @@ describe("YouTubePlayer", () => {
     });
     expect(onPlaying).toHaveBeenCalledTimes(1);
     expect(onPlaying).toHaveBeenCalledWith("statechange");
+  });
+
+  it("initializes once after the iframe loads under StrictMode and destroys the player on unmount", async () => {
+    const onReady = vi.fn();
+    const { container, unmount } = render(
+      <StrictMode>
+        <YouTubePlayer onReady={onReady} />
+      </StrictMode>,
+    );
+    await flushIframeLoad(container);
+    const Player = installFakeYT();
+    await act(async () => window.onYouTubeIframeAPIReady?.());
+    expect(Player).toHaveBeenCalledTimes(1);
+
+    const ready = lastConfig?.events?.onReady;
+    act(() => ready?.());
+    expect(onReady).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(lastPlayer?.destroy).toHaveBeenCalledTimes(1);
+    act(() => ready?.());
+    expect(onReady).toHaveBeenCalledTimes(1);
   });
 
   it("loads the iframe API script when YT is not yet on window", async () => {
