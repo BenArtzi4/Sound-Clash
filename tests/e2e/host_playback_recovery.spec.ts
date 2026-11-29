@@ -1,8 +1,236 @@
-import { devices, expect, test } from "@playwright/test";
+import { devices, expect, type Page, test } from "@playwright/test";
 import {
   advanceRound,
   openManagerAndCreateGame,
 } from "./fixtures/manager-context";
+import { joinAsTeam } from "./fixtures/team-context";
+
+const IFRAME_API = "https://www.youtube.com/iframe_api";
+
+async function mockEmbed(page: Page, ready: Promise<void> = Promise.resolve()) {
+  await page.route(
+    (url) =>
+      url.hostname === "www.youtube-nocookie.com" && url.pathname === "/embed/",
+    async (route) => {
+      await ready;
+      await route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><title>Player</title>",
+      });
+    },
+  );
+}
+
+declare global {
+  interface Window {
+    fakeYouTubePlayer?: {
+      getPlayerState(): number;
+      getCurrentTime(): number;
+    };
+  }
+}
+
+async function mockPlayer(page: Page, requireTap = false) {
+  await page.addInitScript((requireTap) => {
+    // Capture the iframe's browser load event before React mounts it.
+    document.addEventListener(
+      "load",
+      ({ target }) => {
+        if (
+          target instanceof HTMLIFrameElement &&
+          new URL(target.src).hostname === "www.youtube-nocookie.com"
+        ) {
+          target.dataset.embedLoaded = "true";
+        }
+      },
+      true,
+    );
+
+    let inTap = false;
+    window.addEventListener(
+      "click",
+      () => {
+        inTap = true;
+        window.setTimeout(() => {
+          inTap = false;
+        }, 0);
+      },
+      true,
+    );
+
+    function installPlayer() {
+      Object.assign(window, {
+        YT: {
+          Player: class {
+            private state = -1;
+            private startSeconds = 0;
+            private startedAt = 0;
+
+            constructor(
+              private iframe: HTMLIFrameElement,
+              private config: {
+                events: {
+                  onReady: () => void;
+                  onAutoplayBlocked: () => void;
+                  onStateChange: (event: { data: number }) => void;
+                };
+              },
+            ) {
+              const { dataset } = iframe;
+              dataset.constructions = String(
+                Number(dataset.constructions ?? 0) + 1,
+              );
+              dataset.livePlayers = String(
+                Number(dataset.livePlayers ?? 0) + 1,
+              );
+              window.fakeYouTubePlayer = this;
+              queueMicrotask(config.events.onReady);
+            }
+
+            loadVideoById(song: { videoId: string; startSeconds: number }) {
+              const { dataset } = this.iframe;
+              dataset.requestedSong = JSON.stringify(song);
+              dataset.inTap = String(inTap);
+              dataset.loads = String(Number(dataset.loads ?? 0) + 1);
+              this.state = !requireTap || inTap ? 1 : -1;
+              this.startSeconds = song.startSeconds;
+              this.startedAt = performance.now();
+              if (this.state === 1)
+                this.config.events.onStateChange({ data: 1 });
+              else this.config.events.onAutoplayBlocked();
+            }
+
+            getPlayerState() {
+              return this.state;
+            }
+
+            getCurrentTime() {
+              return (
+                this.startSeconds +
+                (this.state === 1
+                  ? (performance.now() - this.startedAt) / 1000
+                  : 0)
+              );
+            }
+
+            destroy() {
+              const { dataset } = this.iframe;
+              dataset.livePlayers = String(Number(dataset.livePlayers) - 1);
+            }
+
+            unMute() {}
+          },
+        },
+      });
+    }
+
+    if (requireTap) installPlayer();
+    Object.assign(window, { installFakeYouTube: installPlayer });
+  }, requireTap);
+}
+
+for (const scenario of [
+  "iframe first",
+  "API first",
+  "API failure and retry",
+] as const) {
+  test(`host starts round one with ${scenario}`, async ({
+    browser,
+    isMobile,
+  }) => {
+    const embed = Promise.withResolvers<void>();
+    const api = Promise.withResolvers<void>();
+    let apiRequests = 0;
+    const { page, gameCode } = await openManagerAndCreateGame(browser, {
+      genreName: "Rock",
+      contextOptions: isMobile ? devices["iPhone SE"] : undefined,
+      waitForPlayer: false,
+      preparePage: async (host) => {
+        await mockPlayer(host);
+        await mockEmbed(host, embed.promise);
+        await host.route(IFRAME_API, async (route) => {
+          apiRequests += 1;
+          await api.promise;
+          if (scenario === "API failure and retry" && apiRequests === 1) {
+            await route.abort("failed");
+            return;
+          }
+          await route.fulfill({
+            contentType: "application/javascript",
+            body: "window.installFakeYouTube(); window.onYouTubeIframeAPIReady(); document.documentElement.dataset.apiReady = 'true';",
+          });
+        });
+      },
+    });
+
+    try {
+      const frame = page.getByTestId("youtube-player").locator("iframe");
+      const start = page.getByTestId("start-round");
+      const html = page.locator("html");
+      await expect(frame).toBeAttached({ timeout: 40_000 });
+      if (scenario === "API first") {
+        api.resolve();
+        await expect(html).toHaveAttribute("data-api-ready", "true");
+      } else {
+        embed.resolve();
+        await expect(frame).toHaveAttribute("data-embed-loaded", "true");
+      }
+      await expect(start).toBeDisabled();
+      expect(await frame.getAttribute("data-constructions")).toBeNull();
+
+      if (scenario === "API failure and retry") {
+        const failed = page.waitForEvent(
+          "requestfailed",
+          (request) => request.url() === IFRAME_API,
+        );
+        api.resolve();
+        await failed;
+        await expect(start).toBeDisabled();
+        await page
+          .getByRole("button", { name: "Retry player", exact: true })
+          .click();
+      }
+
+      embed.resolve();
+      api.resolve();
+      await expect(frame).toHaveAttribute("data-embed-loaded", "true");
+      await expect(html).toHaveAttribute("data-api-ready", "true");
+      const team = await joinAsTeam(browser, gameCode, "Startup team");
+      await expect(
+        page.getByText("Startup team", { exact: true }),
+      ).toBeVisible();
+
+      await expect(frame).toHaveAttribute("data-constructions", "1");
+      await expect(start).toHaveText("Start game");
+      await expect(start).toBeEnabled();
+      expect(await frame.getAttribute("data-loads")).toBeNull();
+      await advanceRound(page);
+      await expect(
+        page.locator("main > header").getByText("playing", { exact: true }),
+      ).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.fakeYouTubePlayer?.getPlayerState()),
+        )
+        .toBe(1);
+      const playhead = await page.evaluate(() =>
+        window.fakeYouTubePlayer!.getCurrentTime(),
+      );
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.fakeYouTubePlayer!.getCurrentTime()),
+        )
+        .toBeGreaterThan(playhead + 0.1);
+      await expect(frame).toHaveAttribute("data-constructions", "1");
+      await expect(frame).toHaveAttribute("data-live-players", "1");
+      expect(apiRequests).toBe(scenario === "API failure and retry" ? 2 : 1);
+      await Promise.all([page.context().close(), team.page.context().close()]);
+    } finally {
+      embed.resolve();
+      api.resolve();
+    }
+  });
+}
 
 test("a preview miss on Start and Next leaves the current song playable from a fresh tap", async ({
   browser,
@@ -44,66 +272,8 @@ test("a preview miss on Start and Next leaves the current song playable from a f
         await reply.deliver.promise;
         await route.fulfill({ response });
       });
-      await host.route(
-        (url) =>
-          url.hostname === "www.youtube-nocookie.com" &&
-          url.pathname === "/embed/",
-        async (route) => {
-          // Keep the fake navigation asynchronous so the app can attach its load listener.
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          await route.fulfill({
-            contentType: "text/html",
-            body: "<!doctype html><title>Player</title>",
-          });
-        },
-      );
-      await host.addInitScript(() => {
-        let inTap = false;
-        window.addEventListener(
-          "click",
-          () => {
-            inTap = true;
-            window.setTimeout(() => {
-              inTap = false;
-            }, 0);
-          },
-          true,
-        );
-        Object.assign(window, {
-          YT: {
-            Player: class {
-              private state = -1;
-              constructor(
-                private iframe: HTMLIFrameElement,
-                private config: {
-                  events: {
-                    onReady: () => void;
-                    onAutoplayBlocked: () => void;
-                    onStateChange: (event: { data: number }) => void;
-                  };
-                },
-              ) {
-                queueMicrotask(config.events.onReady);
-              }
-              loadVideoById(song: { videoId: string; startSeconds: number }) {
-                this.iframe.dataset.requestedSong = JSON.stringify(song);
-                this.iframe.dataset.inTap = String(inTap);
-                this.iframe.dataset.loads = String(
-                  Number(this.iframe.dataset.loads ?? 0) + 1,
-                );
-                this.state = inTap ? 1 : -1;
-                if (inTap) this.config.events.onStateChange({ data: 1 });
-                else this.config.events.onAutoplayBlocked();
-              }
-              getPlayerState() {
-                return this.state;
-              }
-              destroy() {}
-              unMute() {}
-            },
-          },
-        });
-      });
+      await mockPlayer(host, true);
+      await mockEmbed(host);
     },
   });
   await expect.poll(() => peeks).toBe(1);

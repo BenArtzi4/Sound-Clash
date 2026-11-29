@@ -164,21 +164,44 @@ declare global {
 
 const SCRIPT_SRC = "https://www.youtube.com/iframe_api";
 
+let apiLoad: Promise<YTNamespace> | undefined;
+
 function loadApi(): Promise<YTNamespace> {
   if (window.YT?.Player) return Promise.resolve(window.YT);
-  return new Promise((resolve) => {
+  if (apiLoad) return apiLoad;
+
+  apiLoad = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = SCRIPT_SRC;
+    script.async = true;
     const previous = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      previous?.();
-      if (window.YT) resolve(window.YT);
-    };
-    if (!document.querySelector(`script[src="${SCRIPT_SRC}"]`)) {
-      const script = document.createElement("script");
-      script.src = SCRIPT_SRC;
-      script.async = true;
-      document.head.appendChild(script);
+
+    function finish(): void {
+      script.removeEventListener("error", onError);
+      if (window.onYouTubeIframeAPIReady === onReady) {
+        window.onYouTubeIframeAPIReady = previous;
+      }
+      apiLoad = undefined;
     }
+
+    function onReady(): void {
+      if (!window.YT?.Player) return;
+      finish();
+      resolve(window.YT);
+      previous?.();
+    }
+
+    function onError(): void {
+      finish();
+      script.remove();
+      reject(new Error("Could not load the YouTube iframe API"));
+    }
+
+    window.onYouTubeIframeAPIReady = onReady;
+    script.addEventListener("error", onError);
+    document.head.appendChild(script);
   });
+  return apiLoad;
 }
 
 // Force English UI strings (hl=en) on the iframe chrome so a host whose
@@ -216,7 +239,17 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
 ) {
   const containerRef = useRef<HTMLIFrameElement | null>(null);
   const playerRef = useRef<YTPlayer | null>(null);
+  // Capture navigation from the iframe's first render, independently of the API.
+  const [iframeLoad] = useState(() => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  });
   const [loaded, setLoaded] = useState(false);
+  const [apiFailed, setApiFailed] = useState(false);
+  const retryApiRef = useRef<(() => void) | null>(null);
   const [errorCode, setErrorCode] = useState<number | null>(null);
   // True when the current video has played to its natural end. We cover the
   // iframe again so YouTube's endscreen tiles (which can include other songs
@@ -462,41 +495,41 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   useEffect(() => {
     let cancelled = false;
     const playerInit = startPlayerInit();
-    void (async () => {
+    async function initPlayer(): Promise<void> {
       const apiCached = !!window.YT?.Player;
-      const YT = await loadApi();
-      if (cancelled || !containerRef.current) return;
-      playerInit.apiLoaded(apiCached);
-      const iframe = containerRef.current;
-      await new Promise<void>((resolve) => {
-        if (iframe.dataset.ytLoaded === "1") {
-          resolve();
-          return;
-        }
-        const onLoad = (): void => {
-          iframe.removeEventListener("load", onLoad);
-          iframe.dataset.ytLoaded = "1";
-          resolve();
-        };
-        iframe.addEventListener("load", onLoad);
-      });
+      const YT = await loadApi().catch(() => null);
       if (cancelled) return;
+      if (!YT) {
+        retryApiRef.current = () => {
+          retryApiRef.current = null;
+          setApiFailed(false);
+          void initPlayer();
+        };
+        setApiFailed(true);
+        return;
+      }
+      playerInit.apiLoaded(apiCached);
+      await iframeLoad.promise;
+      const iframe = containerRef.current;
+      if (cancelled || !iframe) return;
       playerRef.current = new YT.Player(iframe, {
         events: {
           onReady: () => {
+            if (cancelled) return;
             setErrorCode(null);
             setLoaded(true);
             playerInit.ready();
             onReadyRef.current?.();
           },
           onAutoplayBlocked: () => {
-            if (!videoIdRef.current || !isCurrentVideo() || hostPausedRef.current) return;
+            if (cancelled || !videoIdRef.current || !isCurrentVideo() || hostPausedRef.current)
+              return;
             if (playerRef.current?.getPlayerState() === YT_STATE_PLAYING) return;
             cancelStartWatch();
             setRecovery("blocked");
           },
           onError: (event) => {
-            if (!isCurrentVideo()) return;
+            if (cancelled || !isCurrentVideo()) return;
             setErrorCode(event.data);
             if (videoIdRef.current) {
               cancelStartWatch();
@@ -505,7 +538,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
             onErrorRef.current?.(event.data, videoIdRef.current);
           },
           onStateChange: (event) => {
-            if (!isCurrentVideo(event.data === YT_STATE_PLAYING)) return;
+            if (cancelled || !isCurrentVideo(event.data === YT_STATE_PLAYING)) return;
             if (event.data === YT_STATE_PLAYING) {
               if (appPauseRef.current && !hostPausedRef.current) {
                 playerRef.current?.pauseVideo();
@@ -563,9 +596,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
           },
         },
       });
-    })();
+    }
+    void initPlayer();
     return () => {
       cancelled = true;
+      retryApiRef.current = null;
       if (playWatchRef.current !== null) {
         window.clearInterval(playWatchRef.current);
         playWatchRef.current = null;
@@ -575,7 +610,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       playerRef.current?.destroy();
       playerRef.current = null;
     };
-  }, [cancelStartWatch, isCurrentVideo, setRecovery]);
+  }, [cancelStartWatch, iframeLoad, isCurrentVideo, setRecovery]);
 
   useImperativeHandle(
     ref,
@@ -708,6 +743,23 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     }
   }
 
+  const iframe = (
+    <iframe
+      ref={containerRef}
+      onLoad={iframeLoad.resolve}
+      className={styles.player}
+      src={EMBED_SRC}
+      title="YouTube player"
+      allow="autoplay; encrypted-media"
+      allowFullScreen
+    />
+  );
+  const retryPlayer = apiFailed ? (
+    <button type="button" className="btn btn-primary" onClick={() => retryApiRef.current?.()}>
+      Retry player
+    </button>
+  ) : null;
+
   if (noCover) {
     // No-cover mode: just the iframe, plus the idle panel until the first
     // video. Parents handle error UX themselves via the onError callback (e.g.
@@ -715,17 +767,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     // specs assert on them.
     const frame = (
       <div className={styles.wrapper} data-testid={testId} data-ready={loaded}>
-        <iframe
-          ref={containerRef}
-          className={styles.player}
-          src={EMBED_SRC}
-          title="YouTube player"
-          allow="autoplay; encrypted-media"
-          allowFullScreen
-        />
+        {iframe}
         {hasVideo ? null : (
           <div className={styles.cover} data-testid={`${testId}-idle`}>
-            {idleLabel ? <span className={styles.loading}>{idleLabel}</span> : null}
+            {retryPlayer ??
+              (idleLabel ? <span className={styles.loading}>{idleLabel}</span> : null)}
           </div>
         )}
       </div>
@@ -809,27 +855,21 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   const showLabel = errorCode !== null || ended || !loaded;
   return (
     <div className={styles.wrapper} data-testid={testId} data-ready={loaded}>
-      <iframe
-        ref={containerRef}
-        className={styles.player}
-        src={EMBED_SRC}
-        title="YouTube player"
-        allow="autoplay; encrypted-media"
-        allowFullScreen
-      />
+      {iframe}
       <div
         className={`${styles.cover} ${overlayHidden ? styles.coverHidden : ""}`}
         role={errorCode !== null ? "alert" : undefined}
       >
-        {showLabel ? (
-          errorCode !== null ? (
-            <span className={styles.error}>Video unavailable; manager can pick a new song.</span>
-          ) : ended ? (
-            <span className={styles.loading}>Song ended</span>
-          ) : (
-            <span className={styles.loading}>Loading player...</span>
-          )
-        ) : null}
+        {retryPlayer ??
+          (showLabel ? (
+            errorCode !== null ? (
+              <span className={styles.error}>Video unavailable; manager can pick a new song.</span>
+            ) : ended ? (
+              <span className={styles.loading}>Song ended</span>
+            ) : (
+              <span className={styles.loading}>Loading player...</span>
+            )
+          ) : null)}
       </div>
     </div>
   );

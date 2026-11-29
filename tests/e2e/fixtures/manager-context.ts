@@ -22,6 +22,7 @@ export interface ManagerSession {
 interface CreateOpts {
   contextOptions?: BrowserContextOptions;
   preparePage?: (page: Page) => Promise<void>;
+  waitForPlayer?: boolean;
   // Display name(s) as they appear in the UI (e.g. "Rock", "Pop"), matched
   // case-insensitively. Use `genreName` for a single genre or `genreNames`
   // to tick several (e.g. mix Soundtracks + Rock so a game draws both
@@ -81,9 +82,11 @@ export async function openManagerAndCreateGame(
   //    logged as flaky; issue #222). The gate resolves the instant the attribute
   //    flips, so a higher ceiling costs nothing on the happy path; it only
   //    absorbs slow-YouTube windows.
-  await expect(page.getByTestId("youtube-player")).toHaveAttribute("data-ready", "true", {
-    timeout: 40_000,
-  });
+  if (opts.waitForPlayer !== false) {
+    await expect(page.getByTestId("youtube-player")).toHaveAttribute("data-ready", "true", {
+      timeout: 40_000,
+    });
+  }
 
   return { page, gameCode, managerToken };
 }
