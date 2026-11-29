@@ -172,6 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-11-29: The host can start the first round whichever YouTube resource loads first, and can retry if the player script fails to load. (1386220)
 - 2026-11-24: Hosts can use **Play song** or **Retry playback** to start a silent song from its cue point and keep the current round. (#439)
 
 - 2026-11-23: Scores and Continue stay tied to the buzz the host saw, even when two host actions overlap. (#376)
