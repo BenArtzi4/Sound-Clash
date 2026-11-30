@@ -7,10 +7,10 @@ supabase client:
 
 - ``songs`` (``id,title,artist,unavailable_at``). Songs with ``unavailable_at``
   set (a dead video, migration 045) are left out, as the random pickers leave
-  them out. ``CatalogSong.artist_keys`` comes from ``setlist_text.artist_keys``,
-  main artist first, not from the ``songs.artist_keys`` column: migration 049
-  builds that column with ``array_agg(DISTINCT)``, which sorts the keys and
-  loses the main artist. A parity test keeps the two splitters identical.
+  them out. Credits split by ``setlist_text.artist_keys`` keep the main artist
+  first. Migration 049's ``songs.artist_keys`` sorts the keys.
+- ``artist_whole_names``, the exact full credits that count as one artist in
+  both setup modes. The index also uses the names when reading pasted credits.
 - ``genres`` for the ids of the slugs ``soundtracks`` and ``israeli-soundtracks``,
   then ``song_genres`` for each of them: a song with such a row is a soundtrack.
 - ``artist_aliases``, as ``alias -> artist_key`` exactly as stored (the index
@@ -20,7 +20,7 @@ PostgREST returns at most 1,000 rows per request, so every table that can pass
 that is read in pages of ``PAGE_SIZE`` with ``.order(...).range(start, end)``
 until a short page. Each query orders by a column that is unique within what
 it reads (``songs.id``, ``song_genres.song_id`` within one genre,
-``artist_aliases.alias``), so pages never skip or repeat a row.
+``artist_aliases.alias``, ``artist_whole_names.name``).
 
 The blocking supabase-py calls run in a worker thread (``anyio.to_thread``).
 Concurrent callers on a cold or stale cache wait for one load. A failed load
@@ -42,7 +42,7 @@ import anyio
 from app.db.errors import mapped_postgrest_errors
 from app.db.supabase_client import SupabaseClientLike, get_supabase_client
 from app.services.setlist_matcher import CatalogIndex, CatalogSong
-from app.services.setlist_text import artist_keys
+from app.services.setlist_text import artist_keys, whole_artist_key
 
 CACHE_SECONDS = 600
 PAGE_SIZE = 1000  # PostgREST's row cap per request
@@ -125,24 +125,31 @@ def _load_blocking(client: SupabaseClientLike) -> CatalogIndex:
             client.table("artist_aliases").select(ALIAS_COLUMNS).order("alias").range(start, end)
         )
     )
+    whole_name_rows = _all_rows(
+        lambda start, end: (
+            client.table("artist_whole_names").select("name").order("name").range(start, end)
+        )
+    )
+    whole_names = frozenset(str(row["name"]) for row in whole_name_rows)
 
     songs: dict[str, CatalogSong] = {}
     for row in song_rows:
         if row.get("unavailable_at") is not None:
             continue
         song_id = str(row["id"])
+        whole_key = whole_artist_key(row["artist"], whole_names)
         songs.setdefault(
             song_id,
             CatalogSong(
                 id=song_id,
                 title=row["title"],
                 artist=row["artist"],
-                artist_keys=artist_keys(row["artist"]),
+                artist_keys=(whole_key,) if whole_key is not None else artist_keys(row["artist"]),
                 is_soundtrack=song_id in soundtrack_ids,
             ),
         )
     aliases = {row["alias"]: row["artist_key"] for row in alias_rows}
-    return CatalogIndex(list(songs.values()), aliases)
+    return CatalogIndex(list(songs.values()), aliases, whole_names=whole_names)
 
 
 # ----- the cache --------------------------------------------------------------------

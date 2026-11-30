@@ -1,7 +1,7 @@
 """The catalog snapshot for setlist matching (app/services/setlist_catalog.py).
 
-The loader reads songs, the soundtrack genres' song_genres rows and
-artist_aliases through the supabase client, in pages of 1,000 rows (PostgREST
+The loader reads songs, the soundtrack genres' song_genres rows, artist_aliases
+and artist_whole_names through the supabase client, in pages of 1,000 rows (PostgREST
 returns at most 1,000 per request), and keeps the CatalogIndex for
 CACHE_SECONDS. Every name here is made up.
 """
@@ -18,7 +18,8 @@ from app.db.errors import InternalError
 from app.db.supabase_client import get_supabase_client
 from app.services import setlist_catalog
 from app.services.setlist_catalog import CACHE_SECONDS, get_catalog_index
-from app.services.setlist_text import artist_keys, norm
+from app.services.setlist_matcher import match_setlist
+from app.services.setlist_text import artist_keys, norm, parse_setlist_text
 
 from ._fake_supabase import FakeAPIError
 from ._helpers import insert_song
@@ -139,6 +140,58 @@ async def test_keys_keep_the_main_artist_first(client, db) -> None:
     (song,) = index.songs
     assert song.artist_keys == ("zora quill", "amber hollis")
     assert song.artist_keys == artist_keys("Zora Quill ft. Amber Hollis")
+
+
+@pytest.mark.parametrize("pasted", ["Amber, Indigo", "Amber, Indigo - Clock Lane"])
+async def test_pasting_whole_artist_name_excludes_the_solo_act(client, db, pasted) -> None:
+    await db.execute("INSERT INTO artist_whole_names (name) VALUES ('amber, indigo')")
+    await insert_song(db, title="Clock Lane", artist="Amber, Indigo")
+    await insert_song(db, title="Window Shade", artist="Amber")
+
+    index = await get_catalog_index()
+    match = match_setlist(index, parse_setlist_text(pasted))
+
+    titles = {song.id: song.title for song in index.songs}
+    assert (
+        [titles[song_id] for song_id in match.list_song_ids],
+        sorted(titles[song_id] for song_id in match.fill_song_ids),
+        match.results[0].reason,
+    ) == (["Clock Lane"], [], None)
+
+
+async def test_whole_names_apply_only_to_full_credits_and_fill_by_the_band(client, db) -> None:
+    await db.execute("INSERT INTO artist_whole_names (name) VALUES ('amber, indigo')")
+    clock = await insert_song(db, title="Clock Lane", artist="Amber, Indigo")
+    other_band_song = await insert_song(db, title="Copper Window", artist="  AMBER, INDIGO ")
+    solo = await insert_song(db, title="Window Shade", artist="Amber")
+    longer = await insert_song(db, title="Night Ferry", artist="Amber, Indigo ft. Zora Quill")
+    duet = await insert_song(db, title="Brass Moon", artist="Zora Quill ft. Amber")
+
+    index = await get_catalog_index()
+    assert {song.title: song.artist_keys for song in index.songs} == {
+        "Clock Lane": ("amber, indigo",),
+        "Copper Window": ("amber, indigo",),
+        "Window Shade": ("amber",),
+        "Night Ferry": ("amber", "indigo", "zora quill"),
+        "Brass Moon": ("zora quill", "amber"),
+    }
+
+    match = match_setlist(index, parse_setlist_text("Amber, Indigo - Clock Lane"))
+    assert match.results[0].rule == "same_song"
+    assert match.list_song_ids == (str(clock),)
+    assert match.fill_song_ids == (str(other_band_song),)
+
+    match = match_setlist(index, parse_setlist_text("Amber, Indigo - Missing Song"))
+    assert match.list_song_ids == ()
+    assert set(match.fill_song_ids) == {str(clock), str(other_band_song)}
+
+    match = match_setlist(index, parse_setlist_text("Zora Quill ft. Amber - Brass Moon"))
+    assert match.list_song_ids == (str(duet),)
+    assert match.fill_song_ids == (str(longer),)
+
+    match = match_setlist(index, parse_setlist_text("Amber, Indigo ft. Zora Quill - Night Ferry"))
+    assert match.list_song_ids == (str(longer),)
+    assert set(match.fill_song_ids) == {str(solo), str(duet)}
 
 
 async def test_reloads_after_cache_seconds(client, db, monkeypatch) -> None:

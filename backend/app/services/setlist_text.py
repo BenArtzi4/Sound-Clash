@@ -24,6 +24,7 @@ from __future__ import annotations
 import csv
 import re
 import unicodedata
+from collections.abc import Set
 from dataclasses import dataclass
 
 from app.db.errors import SetlistError
@@ -138,6 +139,12 @@ _ARTIST_SPLIT = re.compile(
     r"\s+(?a:&|featuring|feat\.?|ft\.?|vs\.?)\s+|\s+(?a:x)\s+(?!&)|\s*,\s*|\s+ו(?=\S)",
     re.IGNORECASE,
 )
+
+
+def whole_artist_key(credit: str, whole_names: Set[str]) -> str | None:
+    """Return the curated key for an exact full credit, as pickable_credits does."""
+    key = credit.strip(" ").lower()
+    return key if key in whole_names else None
 
 
 def artist_keys(s: str) -> tuple[str, ...]:

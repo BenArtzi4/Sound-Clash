@@ -121,6 +121,8 @@ Validation:
 
 Matching follows section 7 of [the custom setlist design](planning/2026-11-24-custom-setlist-design.md) (`backend/app/services/setlist_matcher.py`), against a catalog snapshot the server keeps for 10 minutes: a song added, deleted or flagged unavailable (`songs.unavailable_at`) shows in the answer within 10 minutes. A flagged song never matches.
 
+My own list and Pick artists use the same private `artist_whole_names` exceptions. An exact full credit, compared after lowercasing and trimming, counts as one artist even if it contains a separator. This applies both to a pasted bare artist and to a pasted artist and title, including the related songs for that artist. Longer credits still split in credit order for list matching, with the first artist driving related songs. Pick artists counts ordinary collaborations for each credited artist and reads the current curation on each query. My own list reads it with the 10-minute catalog snapshot.
+
 **Response 200**:
 ```json
 {

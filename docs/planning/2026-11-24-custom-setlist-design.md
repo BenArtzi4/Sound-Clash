@@ -222,6 +222,8 @@ Both sides are cleaned in the same way first: lower case, no punctuation or niqq
 
 A name with no dash is looked up as an artist or film first, then as a song name.
 
+The setlist snapshot reads the same private `artist_whole_names` table as Pick artists. A full credit on that list counts as one artist when pasted by itself or beside a song title, and related songs use that whole artist key. An ordinary collaboration or a longer credit containing that name still splits, with the first credited artist used for related songs.
+
 Three more rules about recording notes:
 
 - **A film note with no dash.** `Let It Go (From "Frozen")` has no dash, so it is a song name. When several catalog songs have that title, the film named in the note picks its soundtrack song (rule 5).

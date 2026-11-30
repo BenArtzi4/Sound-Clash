@@ -520,17 +520,24 @@ async def test_save_unknown_game_raises_game_not_found(db: asyncpg.Connection) -
 
 
 async def test_save_whole_name_game(db: asyncpg.Connection) -> None:
-    """A whole name is one artist for the ready rule and the pool too."""
-    await db.execute(ADD_WHOLE, "salt, pepper & co")
+    """Picking the band keeps its songs separate from the solo act."""
+    await db.execute(ADD_WHOLE, "amber, indigo")
     keys = await _band(db, [12, 12, 12, 12], "Zed Band")
-    whole = await _songs(db, "Salt, Pepper & Co", 12)
-    assert (await _status(db, [*keys, "salt", "pepper", "co"]))["ready"] is False
+    band = await _songs(db, "Amber, Indigo", 12)
+    (solo,) = await _songs(db, "Amber")
+    (longer,) = await _songs(db, "Amber, Indigo ft. Zora Quill")
+    await db.execute("UPDATE songs SET title = 'Clock Lane' WHERE id = $1", band[0])
+    await db.execute("UPDATE songs SET title = 'Window Shade' WHERE id = $1", solo)
+    assert (await _by_key(db))["amber, indigo"]["name"] == "Amber, Indigo"
+    assert (await _status(db, [*keys, "amber", "indigo"]))["ready"] is False
     code = await create_test_game(db, status="waiting")
-    assert await db.fetchval(SAVE, code, [*keys, "salt, pepper & co"]) == 60
-    assert set(whole) <= {
+    assert await db.fetchval(SAVE, code, [*keys, "amber, indigo"]) == 60
+    pool = {
         r["song_id"]
         for r in await db.fetch("SELECT song_id FROM game_song_pool WHERE game_code = $1", code)
     }
+    assert set(band) <= pool
+    assert {solo, longer}.isdisjoint(pool)
 
 
 async def test_artist_game_plays_only_its_pool(db: asyncpg.Connection) -> None:
