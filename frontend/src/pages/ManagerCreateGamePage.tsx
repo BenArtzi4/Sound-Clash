@@ -17,11 +17,11 @@ import {
   MusicSourceSwitch,
   type MusicSource,
 } from "../components/MusicSourceSwitch";
-import type { SetlistPanelState } from "../components/SetlistPanel";
 import { Skeleton } from "../components/Skeleton";
 import { useToast } from "../context/useToast";
 import { useArtistPickStatus } from "../hooks/useArtistPickStatus";
 import { usePrewarmBackend, useSlowPending } from "../hooks/useBackendWarmup";
+import { useSetlistCheck } from "../hooks/useSetlistCheck";
 import {
   ApiError,
   createGame,
@@ -62,8 +62,6 @@ const PasteStatus = lazy(() =>
       countSongLines(text) > 0 ? "Check your list to see the songs" : PASTE_LINE,
   })),
 );
-
-const EMPTY_LIST: SetlistPanelState = { text: "", check: null, checking: false };
 
 // Which ends of Quick start's row have more mixes past the edge.
 const NO_MORE = { start: false, end: false };
@@ -166,7 +164,7 @@ function sameMembers<T>(a: Set<T>, b: Iterable<T>): boolean {
 export function ManagerCreateGamePage() {
   const { toast } = useToast();
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { search, state: locationState } = useLocation();
   // `?test=1` marks this game as a test run (a check on the live site), so it
   // never counts as a real game. Harnesses are caught by their user agent.
   const testRun = new URLSearchParams(search).get("test") === "1";
@@ -191,7 +189,7 @@ export function ManagerCreateGamePage() {
   // blocks nothing, as before the counts.
   const [songPool, setSongPool] = useState<SongPoolCell[] | null>(null);
   // My own list: the pasted text and its check, kept while another tab is open.
-  const [setlist, setSetlist] = useState<SetlistPanelState>(EMPTY_LIST);
+  const { value: setlist, edit: editSetlist, check: runSetlistCheck } = useSetlistCheck();
   // Pick artists: the ticked keys (the newest last), kept while another tab is
   // open, and the names, read the first time the tab opens (never on another
   // tab); a failed read shows Try again, which bumps artistsTry.
@@ -217,6 +215,19 @@ export function ManagerCreateGamePage() {
   const [artistsOpened, setArtistsOpened] = useState(onArtists);
   if (onArtists && !artistsOpened) setArtistsOpened(true);
   const pick = useArtistPickStatus(artistsOpened ? chosen : null);
+
+  const pendingCreate = useRef<symbol | null>(null);
+  const setup = { source: shown.id, setlist, chosen, selected, selectedDecades, testRun };
+  const latestSetup = useRef(setup);
+  useLayoutEffect(() => {
+    latestSetup.current = setup;
+  });
+  useLayoutEffect(
+    () => () => {
+      pendingCreate.current = null;
+    },
+    [],
+  );
 
   // On a phone Quick start's row is wider than the screen: each side that
   // hides more mixes gets a fade and an arrow (host-music-choices section 7).
@@ -342,18 +353,14 @@ export function ManagerCreateGamePage() {
   const mix = songCount === null ? null : describeMix(songCount);
   // An empty mix would create a game whose first Start fails (issue #375).
   const mixEmpty = songCount === 0;
-  // A list game needs a check of exactly this text (an edit clears it) with
-  // songs to play, and no check running. An artist game needs the newest
-  // status to say ready for the ticked artists, with no question waiting and
-  // no failed check, so an old or late answer never turns Create on; the
-  // server checks the choice again.
-  const artistsReady = pick.fresh && pick.status?.ready === true && !pick.pending && !pick.failed;
+  // Create uses the same readiness as the status line. The server checks
+  // the selection again when the host submits.
   const canCreate =
     !busy &&
     (onList
       ? !setlist.checking && (setlist.check?.pool_size ?? 0) > 0
       : onArtists
-        ? artistsReady
+        ? pick.ready
         : selected.size > 0 && !mixEmpty);
 
   // The bottom bar says what to do next on the open tab, then: on Genres a
@@ -383,7 +390,12 @@ export function ManagerCreateGamePage() {
     tone = undefined;
     status = (
       <Suspense fallback={null}>
-        <ArtistReadyLine count={chosen.length} namesIn={artists !== null} pick={pick} />
+        <ArtistReadyLine
+          count={chosen.length}
+          namesIn={artists !== null}
+          pick={pick}
+          onRetry={pick.retry}
+        />
       </Suspense>
     );
   } else if (selected.size === 0) {
@@ -434,7 +446,7 @@ export function ManagerCreateGamePage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!canCreate) return;
+    if (!canCreate || pendingCreate.current) return;
     const listCheck = setlist.check;
     const artistKeys = chosen;
     // A list game sends the text exactly as pasted; an artist game the keys.
@@ -443,9 +455,16 @@ export function ManagerCreateGamePage() {
       : onArtists
         ? { artists: { names: artistKeys } }
         : { selected_genres: Array.from(selected), selected_decades: Array.from(selectedDecades) };
+    const request = Symbol();
+    pendingCreate.current = request;
     setBusy(true);
     try {
       const game = await createGame(body, { testRun });
+      if (pendingCreate.current !== request) return;
+      // Keep Create busy until the console is ready to load, and check again
+      // in case the host cancels while the chunk is loading.
+      await import("./ManagerConsolePage").catch(() => undefined);
+      if (pendingCreate.current !== request) return;
       setManagerToken(game.game_code, game.manager_token);
       if (onList) {
         // The create answer's counts, or the check's if it has none.
@@ -459,24 +478,30 @@ export function ManagerCreateGamePage() {
         trackGameCreated(selected.size, selectedDecades.size);
       }
       toast(`Game ${game.game_code} created`, { variant: "success" });
-      // Fetch the console's code first: the router would hold this page while
-      // it downloads, and `finally` below would re-enable the button meanwhile,
-      // inviting a second create. A failed import is recovered by
-      // lib/preloadError when the route imports it for real.
-      await import("./ManagerConsolePage").catch(() => undefined);
       navigate(`/manager/game/${game.game_code}`);
     } catch (err) {
-      // A refusal of the list itself (setlist_empty when the catalog changed
-      // since the check, ...) makes the check wrong: Create turns off and the
-      // same text can be checked again. Any other failure keeps the check.
-      // A refused artist choice (artists_not_enough) shows the server's
-      // message and keeps the ticks; the next tick asks the status again.
-      if (err instanceof ApiError && err.code.startsWith("setlist_")) {
-        setSetlist((s) => ({ ...s, check: null }));
+      if (pendingCreate.current !== request) return;
+      const latest = latestSetup.current;
+      const sameSelection = onList
+        ? latest.setlist === setlist
+        : onArtists
+          ? latest.chosen === chosen
+          : latest.selected === selected && latest.selectedDecades === selectedDecades;
+      if (!sameSelection || latest.testRun !== testRun) return;
+
+      const visible = latest.source === shown.id;
+      if (err instanceof ApiError) {
+        if (onList && err.code.startsWith("setlist_")) void runSetlistCheck(visible);
+        if (onArtists && err.code === "artists_not_enough") pick.retry();
       }
-      toast(err instanceof Error ? err.message : "Failed to create game", { variant: "error" });
+      if (visible) {
+        toast(err instanceof Error ? err.message : "Failed to create game", { variant: "error" });
+      }
     } finally {
-      setBusy(false);
+      if (pendingCreate.current === request) {
+        pendingCreate.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -686,7 +711,12 @@ export function ManagerCreateGamePage() {
         >
           {onList ? (
             <Suspense fallback={<Skeleton height={320} />}>
-              <SetlistPanel value={setlist} onChange={setSetlist} />
+              <SetlistPanel
+                value={setlist}
+                onEdit={editSetlist}
+                onCheck={() => void runSetlistCheck()}
+                focusInput={locationState?.focusSetlist === true}
+              />
             </Suspense>
           ) : onArtists ? (
             artistsContent
@@ -696,7 +726,24 @@ export function ManagerCreateGamePage() {
         </div>
 
         <div className={styles.actions}>
-          <Link to="/" className="btn btn-ghost">
+          <Link
+            to="/"
+            className="btn btn-ghost"
+            onClick={(e) => {
+              // Mark Cancel before the route transition commits. Only a click
+              // that leaves this tab abandons the pending game.
+              if (
+                e.button === 0 &&
+                !e.defaultPrevented &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.shiftKey &&
+                !e.altKey
+              ) {
+                pendingCreate.current = null;
+              }
+            }}
+          >
             Cancel
           </Link>
           {/* What to do next, then the mix's warning or the list game's song

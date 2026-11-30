@@ -454,16 +454,22 @@ async def test_every_listed_song_gone_after_the_cache_is_a_400_and_removes_the_g
     client, db
 ) -> None:
     song_ids = await _seed_setlist_catalog(db)
-    await get_catalog_index()
+    text = "Pale Rowan - Night Ferry\nNobody - Not A Real Song"
+    checked = await client.post("/setlists/check", json={"text": text})
+    assert checked.status_code == 200, checked.text
+    assert checked.json()["pool_size"] == 1
     await db.execute("DELETE FROM songs WHERE id = $1", song_ids["Night Ferry"])
 
     # Pale Rowan's only song is gone: save_game_setlist raises setlist_empty.
-    resp = await _create_from_list(client, "Pale Rowan - Night Ferry\nNobody - Not A Real Song")
-
+    resp = await _create_from_list(client, text)
     assert resp.status_code == 400
     assert resp.json() == {"error": "setlist_empty", "message": SETLIST_EMPTY_MESSAGE}
     for table in ("active_games", "game_secrets", "game_setlists", "song_demand"):
         assert await _count(db, table) == 0, table
+
+    rechecked = await client.post("/setlists/check", json={"text": text})
+    assert rechecked.status_code == 200, rechecked.text
+    assert rechecked.json()["pool_size"] == 0
 
 
 async def test_failed_pool_save_removes_the_game(client, db, fake_supabase, monkeypatch) -> None:

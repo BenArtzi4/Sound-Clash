@@ -180,13 +180,17 @@ async def get_catalog_index() -> CatalogIndex:
         return index
 
 
-def reset_catalog_index_cache() -> None:
+def reset_catalog_index_cache(*, if_index: CatalogIndex | None = None) -> None:
     """Forget the snapshot, so the next call loads the catalog again.
 
     A load already running is not kept, and the lock is new: the next caller
     never waits on a load the reset made stale, and each test's event loop
-    gets a lock of its own.
+    gets a lock of its own. When given the index a request used, keep any
+    newer snapshot that loaded while the request ran.
     """
+    snapshot = _cache.snapshot
+    if if_index is not None and (snapshot is None or snapshot.index is not if_index):
+        return
     _cache.snapshot = None
     _cache.generation += 1
     _cache.lock = asyncio.Lock()

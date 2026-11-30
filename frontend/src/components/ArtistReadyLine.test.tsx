@@ -11,13 +11,13 @@ const READY: ArtistPickStatusView = {
   status: { ready: true, level: 4, levels: 4, minArtists: 5 },
   pending: false,
   failed: false,
-  fresh: true,
+  ready: true,
 };
 
 function renderLine(count: number, pick: ArtistPickStatusView, namesIn = true) {
   return render(
     <p data-testid="line">
-      <ArtistReadyLine count={count} namesIn={namesIn} pick={pick} />
+      <ArtistReadyLine count={count} namesIn={namesIn} pick={pick} onRetry={() => undefined} />
     </p>,
   );
 }
@@ -33,7 +33,7 @@ describe("ArtistReadyLine", () => {
     );
     rerender(
       <p data-testid="line">
-        <ArtistReadyLine count={10} namesIn pick={READY} />
+        <ArtistReadyLine count={10} namesIn pick={READY} onRetry={() => undefined} />
       </p>,
     );
     expect(screen.getByTestId("line")).toHaveTextContent(/^10 artists · Game ready$/);
@@ -41,8 +41,8 @@ describe("ArtistReadyLine", () => {
   });
 
   it("keeps a ready answer that no longer holds off green and below the fourth bar", () => {
-    renderLine(6, { ...READY, fresh: false, pending: true });
-    expect(screen.getByTestId("line")).toHaveTextContent(/^6 artists$/);
+    renderLine(6, { ...READY, ready: false, pending: true });
+    expect(screen.getByTestId("line")).toHaveTextContent(/^Checking artists…$/);
     expect(screen.getByTestId("ready-sign")).toHaveAttribute("data-ready", "false");
     expect(lit()).toBe(3);
   });
@@ -52,11 +52,11 @@ describe("ArtistReadyLine", () => {
       status: null,
       pending: false,
       failed: true,
-      fresh: false,
+      ready: false,
     };
     const { rerender } = renderLine(3, neverAnswered);
     expect(screen.getByTestId("line")).toHaveTextContent(
-      /^Could not check\. Try again in a moment\.$/,
+      /^Could not check artists\.Retry artist check$/,
     );
     expect(screen.getByTestId("ready-sign")).toHaveAttribute("data-ready", "false");
     expect(lit()).toBe(0);
@@ -65,7 +65,7 @@ describe("ArtistReadyLine", () => {
     // Before the names are in, nothing yet.
     rerender(
       <p data-testid="line">
-        <ArtistReadyLine count={0} namesIn={false} pick={neverAnswered} />
+        <ArtistReadyLine count={0} namesIn={false} pick={neverAnswered} onRetry={() => undefined} />
       </p>,
     );
     expect(screen.getByTestId("line")).toHaveTextContent(/^$/);

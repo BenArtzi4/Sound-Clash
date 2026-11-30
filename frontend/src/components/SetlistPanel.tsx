@@ -1,6 +1,5 @@
-import { useEffect, useId, useMemo, useState, type ChangeEvent } from "react";
-import { useToast } from "../context/useToast";
-import { ApiError, checkSetlist } from "../lib/api";
+import { useId, useMemo, useState, type ChangeEvent } from "react";
+import type { SetlistPanelState } from "../hooks/useSetlistCheck";
 import { countSongLines, detectLinks } from "../lib/setlistText";
 import { describeMix, type MixTone } from "../lib/songPool";
 import type { SetlistCheckResponse, SetlistMissReason } from "../lib/types";
@@ -8,20 +7,15 @@ import { CheckIcon, CloseIcon } from "./icons";
 import { SetlistHelp } from "./SetlistHelp";
 import styles from "./SetlistPanel.module.css";
 
-// "My own list" on the Host page (Task 10): the host pastes song names, checks
-// them against the catalog with POST /setlists/check (docs/api-contracts.md
-// section 2.2a), and sees what will play. The page owns this state, so the
-// pasted text and its check stay as the host left them when the tab changes.
-export interface SetlistPanelState {
-  text: string;
-  /** The answer for exactly this text; null until checked, and after any edit. */
-  check: SetlistCheckResponse | null;
-  checking: boolean;
-}
-
 interface Props {
   value: SetlistPanelState;
-  onChange: (state: SetlistPanelState) => void;
+  onEdit: (text: string) => void;
+  onCheck: () => void;
+  focusInput?: boolean;
+}
+
+function focusTextarea(input: HTMLTextAreaElement | null) {
+  input?.focus();
 }
 
 const REASONS: Record<SetlistMissReason, string> = {
@@ -39,61 +33,25 @@ function count(n: number, one: string, many: string): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
 
-// The text on screen, for a check's answer that arrives after an edit. One
-// ref for every mount, not one per mount: a tab change unmounts the panel
-// while the page keeps its state, so a check started before the change can
-// end in a later mount, and an edit made there must win over its answer.
-// The page draws one panel at a time.
-const shownText: { current: string } = { current: "" };
-
-export function SetlistPanel({ value, onChange }: Props) {
-  const { toast } = useToast();
+export function SetlistPanel({ value, onEdit, onCheck, focusInput }: Props) {
   const inputId = useId();
-  useEffect(() => {
-    shownText.current = value.text;
-  });
-
   const songLines = useMemo(() => countSongLines(value.text), [value.text]);
   const links = useMemo(() => detectLinks(value.text), [value.text]);
-  // Closed by default; a paste of links opens it (also when the page brings
-  // such a text back), and the host can close it again.
-  const [helpOpen, setHelpOpen] = useState(() => links !== null);
-  // A text the server refused as links only: its links line stays until an edit.
-  const [linksOnlyText, setLinksOnlyText] = useState<string | null>(null);
-  const linksPasted = links !== null || linksOnlyText === value.text;
+  const linksPasted = links !== null || value.linksOnly === true;
+  const [helpOpen, setHelpOpen] = useState(linksPasted);
+  const [linksOnly, setLinksOnly] = useState(value.linksOnly);
+  if (linksOnly !== value.linksOnly) {
+    setLinksOnly(value.linksOnly);
+    if (value.linksOnly) setHelpOpen(true);
+  }
 
   function handleChange(e: ChangeEvent<HTMLTextAreaElement>) {
     const text = e.target.value;
     if (links === null && detectLinks(text) !== null) setHelpOpen(true);
-    onChange({ text, check: null, checking: false });
+    onEdit(text);
   }
 
-  // Only on the button: the endpoint is rate-limited (10 a minute per IP,
-  // shared with creating a game), so the panel never checks by itself, and
-  // not again while the text has its answer (an edit clears the check).
   const canCheck = !value.checking && value.check === null && songLines > 0;
-  async function handleCheck() {
-    const sent = value.text;
-    if (!canCheck) return;
-    onChange({ ...value, checking: true });
-    try {
-      const answer = await checkSetlist(sent);
-      // An edit while the check ran has already cleared it: drop the answer.
-      if (shownText.current !== sent) return;
-      onChange({ text: sent, check: answer, checking: false });
-    } catch (err) {
-      if (shownText.current !== sent) return;
-      if (err instanceof ApiError && err.code === "setlist_links_only") {
-        setLinksOnlyText(sent);
-        setHelpOpen(true);
-      }
-      // The server's message, unchanged (setlist_too_long, rate_limited, ...).
-      toast(err instanceof Error ? err.message : "Failed to check your list", {
-        variant: "error",
-      });
-      onChange({ text: sent, check: null, checking: false });
-    }
-  }
 
   return (
     <div className={styles.panel}>
@@ -102,6 +60,7 @@ export function SetlistPanel({ value, onChange }: Props) {
           Paste a list of songs
         </label>
         <textarea
+          ref={focusInput ? focusTextarea : undefined}
           id={inputId}
           className={styles.input}
           value={value.text}
@@ -122,7 +81,7 @@ export function SetlistPanel({ value, onChange }: Props) {
           type="button"
           className={`btn ${styles.check}`}
           disabled={!canCheck}
-          onClick={() => void handleCheck()}
+          onClick={onCheck}
           data-testid="setlist-check"
         >
           {value.checking ? (

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../lib/api", async (importOriginal) => ({
@@ -11,7 +11,8 @@ import { ToastProvider } from "../context/ToastContext";
 import { ToastContext, type ToastApi } from "../context/toastContextValue";
 import { ApiError, checkSetlist } from "../lib/api";
 import type { SetlistCheckResponse } from "../lib/types";
-import { SetlistPanel, type SetlistPanelState } from "./SetlistPanel";
+import { useSetlistCheck, type SetlistPanelState } from "../hooks/useSetlistCheck";
+import { SetlistPanel } from "./SetlistPanel";
 
 // Made-up names only.
 const LIST = [
@@ -51,22 +52,16 @@ const EMPTY: SetlistPanelState = { text: "", check: null, checking: false };
 // Its "Other tab" button takes the panel away and brings it back, as a tab
 // change does, while the state stays.
 function Holder(props: { initial: SetlistPanelState; onChange: (s: SetlistPanelState) => void }) {
-  const [value, setValue] = useState(props.initial);
+  const { value, edit, check } = useSetlistCheck(props.initial);
+  const { onChange } = props;
+  useEffect(() => onChange(value), [onChange, value]);
   const [shown, setShown] = useState(true);
   return (
     <>
       <button type="button" onClick={() => setShown((s) => !s)}>
         Other tab
       </button>
-      {shown ? (
-        <SetlistPanel
-          value={value}
-          onChange={(next) => {
-            props.onChange(next);
-            setValue(next);
-          }}
-        />
-      ) : null}
+      {shown ? <SetlistPanel value={value} onEdit={edit} onCheck={() => void check()} /> : null}
     </>
   );
 }
@@ -291,6 +286,25 @@ describe("SetlistPanel", () => {
       check: null,
       checking: false,
     });
+  });
+
+  it("keeps the newest result when the same list is checked again after an edit", async () => {
+    const first = deferred<SetlistCheckResponse>();
+    const second = deferred<SetlistCheckResponse>();
+    vi.mocked(checkSetlist).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    renderPanel({ text: LIST });
+    fireEvent.click(checkButton());
+    fireEvent.click(screen.getByRole("button", { name: "Other tab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Other tab" }));
+    typeList("Another artist");
+    typeList(LIST);
+    fireEvent.click(checkButton());
+    expect(vi.mocked(checkSetlist).mock.calls).toEqual([[LIST], [LIST]]);
+
+    await act(async () => second.resolve({ ...ANSWER, pool_size: 23 }));
+    expect(screen.getByTestId("setlist-result")).toHaveTextContent("23 songs in this game");
+    await act(async () => first.resolve(ANSWER));
+    expect(screen.getByTestId("setlist-result")).toHaveTextContent("23 songs in this game");
   });
 
   it("keeps an edit made after a tab change while the check ran", async () => {

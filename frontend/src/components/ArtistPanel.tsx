@@ -191,7 +191,7 @@ export function ArtistPanel({ artists, chosen, onChange, listTabHref }: Props) {
       {searching && found.length === 0 ? (
         <p className={styles.empty}>
           No artist with that name. You can type it in{" "}
-          <Link to={listTabHref} replace>
+          <Link to={listTabHref} state={{ focusSetlist: true }} replace>
             My own list
           </Link>
           .
