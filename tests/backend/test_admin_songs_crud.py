@@ -14,7 +14,12 @@ async def test_admin_required(client) -> None:
     assert resp.status_code == 401
 
 
-async def test_create_and_get(admin_client, db) -> None:
+async def test_create_and_get(admin_client, client, db) -> None:
+    check = {"text": "Tester - Created"}
+    before = await client.post("/setlists/check", json=check)
+    assert before.status_code == 200, before.text
+    assert before.json()["list_songs"] == 0
+
     rock = await fetch_genre_ids(db, slugs=["rock"])
     payload = {
         "title": "Created",
@@ -33,6 +38,12 @@ async def test_create_and_get(admin_client, db) -> None:
     assert get_resp.status_code == 200
     assert get_resp.json()["id"] == song["id"]
 
+    after = await client.post("/setlists/check", json=check)
+    assert after.status_code == 200, after.text
+    assert after.json()["ready"] == [
+        {"line": "Tester - Created", "title": "Created", "artist": "Tester", "songs": 1}
+    ]
+
 
 async def test_invalid_youtube_id_400(admin_client, db) -> None:
     rock = await fetch_genre_ids(db, slugs=["rock"])
@@ -49,14 +60,19 @@ async def test_invalid_youtube_id_400(admin_client, db) -> None:
     assert resp.status_code == 400
 
 
-async def test_update(admin_client, db) -> None:
+async def test_update(admin_client, client, db) -> None:
     rock = await fetch_genre_ids(db, slugs=["rock"])
     song_id = await insert_song(db, genre_slugs=["rock"])
+    check = {"text": "Test Artist - Test Title\nUpdated Artist - Updated"}
+    before = await client.post("/setlists/check", json=check)
+    assert before.status_code == 200, before.text
+    assert [song["title"] for song in before.json()["ready"]] == ["Test Title"]
+
     resp = await admin_client.put(
         f"/admin/songs/{song_id}",
         json={
             "title": "Updated",
-            "artist": "Updated",
+            "artist": "Updated Artist",
             "youtube_id": "ZZZZZZZZZZZ",
             "start_time": 5,
             "genre_ids": [str(rock[0])],
@@ -64,6 +80,10 @@ async def test_update(admin_client, db) -> None:
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["title"] == "Updated"
+
+    after = await client.post("/setlists/check", json=check)
+    assert after.status_code == 200, after.text
+    assert [song["title"] for song in after.json()["ready"]] == ["Updated"]
 
 
 async def test_create_and_update_release_year(admin_client, db) -> None:
@@ -133,12 +153,21 @@ async def test_release_year_out_of_range_400(admin_client, db) -> None:
     assert resp.status_code == 400
 
 
-async def test_delete(admin_client, db) -> None:
+async def test_delete(admin_client, client, db) -> None:
     song_id = await insert_song(db)
+    check = {"text": "Test Artist - Test Title"}
+    before = await client.post("/setlists/check", json=check)
+    assert before.status_code == 200, before.text
+    assert before.json()["list_songs"] == 1
+
     resp = await admin_client.delete(f"/admin/songs/{song_id}")
     assert resp.status_code == 204
     row = await db.fetchrow("SELECT 1 FROM songs WHERE id = $1", song_id)
     assert row is None
+
+    after = await client.post("/setlists/check", json=check)
+    assert after.status_code == 200, after.text
+    assert after.json()["list_songs"] == 0
 
 
 async def test_list_pagination_and_search(admin_client, db) -> None:

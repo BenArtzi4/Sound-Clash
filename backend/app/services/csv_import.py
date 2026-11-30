@@ -17,6 +17,7 @@ import anyio
 
 from app.db.errors import ValidationError
 from app.db.supabase_client import SupabaseClientLike
+from app.services.setlist_catalog import reset_catalog_index_cache
 
 REQUIRED_COLUMNS = (
     "title",
@@ -204,33 +205,38 @@ def _apply_blocking(client: SupabaseClientLike, rows: list[SongImportRow]) -> Im
 
     inserted = 0
     updated = 0
-    for row in rows:
-        payload = {
-            "title": row.title,
-            "artist": row.artist,
-            "youtube_id": row.youtube_id,
-            "start_time": row.start_time,
-            "release_year": row.release_year,
-        }
-        if row.youtube_id in existing:
-            song_id = existing[row.youtube_id]
-            client.table("songs").update(payload).eq("id", song_id).execute()
-            updated += 1
-        else:
-            insert_resp = client.table("songs").insert(payload).execute()
-            data_rows = insert_resp.data or []
-            song_id = data_rows[0]["id"] if data_rows else ""
-            if not song_id:
-                raise ValidationError(
-                    f"row {row.line}: insert returned no id",
-                    details={"line": row.line, "issue": "insert_failed"},
-                )
-            inserted += 1
+    try:
+        for row in rows:
+            payload = {
+                "title": row.title,
+                "artist": row.artist,
+                "youtube_id": row.youtube_id,
+                "start_time": row.start_time,
+                "release_year": row.release_year,
+            }
+            if row.youtube_id in existing:
+                song_id = existing[row.youtube_id]
+                client.table("songs").update(payload).eq("id", song_id).execute()
+                updated += 1
+            else:
+                insert_resp = client.table("songs").insert(payload).execute()
+                inserted += 1
+                data_rows = insert_resp.data or []
+                song_id = data_rows[0]["id"] if data_rows else ""
+                if not song_id:
+                    raise ValidationError(
+                        f"row {row.line}: insert returned no id",
+                        details={"line": row.line, "issue": "insert_failed"},
+                    )
 
-        client.table("song_genres").delete().eq("song_id", song_id).execute()
-        joins = [{"song_id": song_id, "genre_id": slug_to_id[slug]} for slug in row.genre_slugs]
-        if joins:
-            client.table("song_genres").insert(joins).execute()
+            client.table("song_genres").delete().eq("song_id", song_id).execute()
+            joins = [{"song_id": song_id, "genre_id": slug_to_id[slug]} for slug in row.genre_slugs]
+            if joins:
+                client.table("song_genres").insert(joins).execute()
+    finally:
+        # Earlier writes commit independently of failures later in the import.
+        if inserted or updated:
+            anyio.from_thread.run_sync(reset_catalog_index_cache)
 
     return ImportSummary(inserted=inserted, updated=updated, total=len(rows))
 

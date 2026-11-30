@@ -6,6 +6,7 @@ import io
 
 import pytest
 
+from ._fake_supabase import FakeAPIError
 from ._helpers import insert_song
 
 pytestmark = pytest.mark.needs_docker
@@ -32,6 +33,32 @@ async def test_inserts_new_rows(admin_client) -> None:
     body = resp.json()
     assert body["inserted"] == 2
     assert body["updated"] == 0
+
+
+@pytest.mark.parametrize("fail_later_row", [False, True], ids=["complete", "partial"])
+async def test_import_refreshes_warmed_list_matcher(admin_client, client, fail_later_row) -> None:
+    check = {"text": "Velvet Comet - Paper Lanterns"}
+    before = await client.post("/setlists/check", json=check)
+    assert before.status_code == 200, before.text
+    assert before.json()["list_songs"] == 0
+
+    rows = [["Paper Lanterns", "Velvet Comet", "PaperLant01", "0", "rock"]]
+    if fail_later_row:
+        # The second row violates the unique video ID constraint after the first commits.
+        rows.append(["Northern Static", "Velvet Comet", "PaperLant01", "0", "rock"])
+    upload = {"file": ("songs.csv", _csv(rows), "text/csv")}
+    if fail_later_row:
+        with pytest.raises(FakeAPIError) as error:
+            await admin_client.post("/admin/songs/bulk-import", files=upload)
+        assert error.value.code == "23505"
+    else:
+        response = await admin_client.post("/admin/songs/bulk-import", files=upload)
+        assert response.status_code == 200, response.text
+        assert response.json()["inserted"] == 1
+
+    after = await client.post("/setlists/check", json=check)
+    assert after.status_code == 200, after.text
+    assert after.json()["list_songs"] == 1
 
 
 async def test_updates_existing_youtube_id(admin_client, db) -> None:
