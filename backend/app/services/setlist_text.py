@@ -220,6 +220,7 @@ class ListLine:
     raw: str  # the line as the host wrote it, trimmed
     left: str  # text before the first separator, or the whole line
     right: str | None  # text after it; None when the line has no separator
+    from_incomplete_row: bool = False  # free-text fallback under a CSV or TSV header
 
 
 # Leading numbering: at most 3 digits and ".", ")" or " - " ("50 Cent" and
@@ -283,7 +284,7 @@ def _cells_line(raw: str, artist: str, title: str) -> ListLine | None:
     return ListLine(raw, names[0], names[1] if len(names) == 2 else None)
 
 
-def _text_line(raw: str, body: str) -> ListLine | None:
+def _text_line(raw: str, body: str, *, from_incomplete_row: bool) -> ListLine | None:
     # Whitespace is collapsed before any search: on one long run of spaces a
     # search that may start anywhere in the run takes quadratic time. The
     # sides are compared after norm(), which collapses it anyway.
@@ -292,8 +293,8 @@ def _text_line(raw: str, body: str) -> ListLine | None:
         return None
     sep = _DASH.search(body)
     if sep is None:
-        return ListLine(raw, body, None)
-    return ListLine(raw, body[: sep.start()], body[sep.end() :])
+        return ListLine(raw, body, None, from_incomplete_row)
+    return ListLine(raw, body[: sep.start()], body[sep.end() :], from_incomplete_row)
 
 
 def parse_setlist_text(text: str) -> list[ListLine]:
@@ -341,7 +342,7 @@ def parse_setlist_text(text: str) -> list[ListLine]:
             if _URL.fullmatch(body):
                 links += 1
                 continue
-            line = _text_line(raw, body)
+            line = _text_line(raw, body, from_incomplete_row=columns is not None)
         if line is None:
             continue
         lines.append(line)
