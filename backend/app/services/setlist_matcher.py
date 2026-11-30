@@ -31,6 +31,7 @@ from app.services.setlist_text import (
     is_hebrew,
     norm,
     skeleton,
+    whole_artist_key,
 )
 
 Rule = Literal[
@@ -61,7 +62,7 @@ class CatalogSong:
     id: str
     title: str
     artist: str
-    artist_keys: tuple[str, ...]  # setlist_text.artist_keys(artist): main artist first
+    artist_keys: tuple[str, ...]  # main artist first
     is_soundtrack: bool
 
 
@@ -117,8 +118,15 @@ class CatalogIndex:
     stored in norm() form; entries that norm to nothing are skipped.
     """
 
-    def __init__(self, songs: Sequence[CatalogSong], aliases: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        songs: Sequence[CatalogSong],
+        aliases: Mapping[str, str],
+        *,
+        whole_names: frozenset[str] = frozenset(),
+    ) -> None:
         self._songs = tuple(songs)
+        self._whole_names = whole_names
         self._by_title: dict[str, list[_Entry]] = {}
         self._by_key: dict[str, list[_Entry]] = {}
         for song in self._songs:
@@ -166,6 +174,13 @@ class CatalogIndex:
 
     def _credited(self, key: str) -> Sequence[_Entry]:
         return self._by_key.get(key, ())
+
+    def _credit_key_options(self, credit: str) -> Iterator[tuple[str, ...]]:
+        whole_key = whole_artist_key(credit, self._whole_names)
+        if whole_key is not None:
+            yield (whole_key,)
+        else:
+            yield from map(artist_keys, _with_and_without_notes(credit))
 
 
 def _unique(items: Iterable[str]) -> list[str]:
@@ -246,7 +261,7 @@ class _Reading:
 
 
 def _reading(index: CatalogIndex, artist: str, title: str) -> _Reading:
-    names = [norm(key) for text in _with_and_without_notes(artist) for key in artist_keys(text)]
+    names = [norm(key) for option in index._credit_key_options(artist) for key in option]
     keys = tuple(key for key in _unique(names) if key)
     resolved = _unique(r for r in (index._resolve(key) for key in keys) if r is not None)
     cleaned = clean_title(title)
@@ -270,8 +285,7 @@ def _main_key(index: CatalogIndex, text: str) -> str | None:
 
     ``text`` is tried as written first, then without its recording notes.
     """
-    for candidate in _with_and_without_notes(text):
-        keys = artist_keys(candidate)
+    for keys in index._credit_key_options(text):
         key = index._resolve(norm(keys[0])) if keys else None
         if key is not None:
             return key
