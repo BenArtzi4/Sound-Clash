@@ -236,6 +236,15 @@ test("a game from chosen artists", async ({ browser }) => {
   await expect(create).toBeEnabled();
   await expectNoSongCount(page);
 
+  // The search shortcut moves keyboard focus to the paste field without
+  // discarding the ready artist selection.
+  await page.getByTestId("artist-search").fill("qwxz-no-matching-artist");
+  await page.getByRole("link", { name: "My own list" }).press("Enter");
+  await expect(page.getByLabel("Paste a list of songs")).toBeFocused();
+  await page.getByTestId("music-source-artists").click();
+  await expect(page.getByTestId("artist-chosen").getByRole("button")).toHaveCount(6);
+  await expect(create).toBeEnabled();
+
   // 7. Create: the console, with the host's token stored.
   await create.click();
   await page.waitForURL(/\/manager\/game\/[A-Z2-9]{6}$/, { timeout: 15_000 });

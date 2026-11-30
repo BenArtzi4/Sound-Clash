@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { ArtistPickStatusView } from "../hooks/useArtistPickStatus";
 import { RECOMMENDED_ARTISTS } from "../lib/artists";
 import type { ArtistPickStatus } from "../lib/types";
@@ -13,15 +13,15 @@ import styles from "./ArtistReadyLine.module.css";
 // again would replay its jump). It is in the tab's lazy chunk (ArtistTab.ts),
 // with the panel; the status hook and the Create gate stay in the page.
 //
-// Only the newest answer counts, and only while it holds for the ticked
-// artists (`fresh`); otherwise the bars stop short of the fourth one and are
-// not green. The numbers are numbers of artists, never of songs.
+// The fourth bar and green status require a ready answer for the current
+// artists. The numbers count artists.
 interface Props {
   /** The artists ticked. */
   count: number;
   /** The names have loaded. */
   namesIn: boolean;
   pick: ArtistPickStatusView;
+  onRetry: () => void;
 }
 
 interface Bar {
@@ -45,7 +45,7 @@ function cappedLevel(status: ArtistPickStatus): number {
 // before the waiting row once the names are in, so a check that failed before
 // any answer came back is still said, not left as an empty line.
 function barFor(count: number, namesIn: boolean, pick: ArtistPickStatusView): Bar {
-  const { status, fresh, failed } = pick;
+  const { status, pending, failed, ready } = pick;
   const levelsOf = status?.levels ?? 0;
   if (!namesIn) return { level: 0, levels: levelsOf, ready: false, line: null, hint: null };
   if (failed) {
@@ -53,7 +53,16 @@ function barFor(count: number, namesIn: boolean, pick: ArtistPickStatusView): Ba
       level: status ? cappedLevel(status) : 0,
       levels: levelsOf,
       ready: false,
-      line: "Could not check. Try again in a moment.",
+      line: "Could not check artists.",
+      hint: null,
+    };
+  }
+  if (pending) {
+    return {
+      level: status ? cappedLevel(status) : 0,
+      levels: levelsOf,
+      ready: false,
+      line: "Checking artists…",
       hint: null,
     };
   }
@@ -66,8 +75,7 @@ function barFor(count: number, namesIn: boolean, pick: ArtistPickStatusView): Ba
   if (count < minArtists) {
     return { ...notReady, line: `${artistsWord(count)} · pick at least ${minArtists}` };
   }
-  if (!fresh) return { ...notReady, line: artistsWord(count) };
-  if (!status.ready) {
+  if (!ready) {
     return { ...notReady, level: status.level, line: `${artistsWord(count)} · add more` };
   }
   return {
@@ -86,14 +94,27 @@ function barFor(count: number, namesIn: boolean, pick: ArtistPickStatusView): Ba
   };
 }
 
-export function ArtistReadyLine({ count, namesIn, pick }: Props) {
+export function ArtistReadyLine({ count, namesIn, pick, onRetry }: Props) {
   const bar = barFor(count, namesIn, pick);
+  const line = useRef<HTMLElement>(null);
   return (
     <>
       <ReadySign level={bar.level} levels={bar.levels} ready={bar.ready} />
-      <span className={styles.line} data-ready={String(bar.ready)}>
+      <span ref={line} tabIndex={-1} className={styles.line} data-ready={String(bar.ready)}>
         {bar.line}
       </span>
+      {namesIn && pick.failed && (
+        <button
+          type="button"
+          className={styles.retry}
+          onClick={(event) => {
+            if (event.detail === 0) line.current?.focus();
+            onRetry();
+          }}
+        >
+          Retry artist check
+        </button>
+      )}
       {bar.hint !== null && (
         <span className={styles.hint} data-testid="ready-hint">
           {bar.hint}

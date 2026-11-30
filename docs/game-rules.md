@@ -144,6 +144,9 @@ A separate manager action, independent of round and buzz state.
 
 ## 5. Song Selection
 
+- **Host setup.** Switching tabs keeps the pasted list and checked artists. If Create refuses the current list or artists, setup keeps the selection and checks it again. Create stays disabled during the check. Hosts can retry a failed check without editing.
+- **Cancel during Create.** Cancel returns the host to Home. If the server has already created a game, it stays in the waiting lobby until the usual four-hour expiry. The browser skips saving its host token and opening its console.
+
 - Songs come from the `songs` catalog. Manager picks `selected_genres` at game-creation time.
 - **Pick artists.** Instead of genres, the host can tick artists on the Host page's Pick artists tab. The game then plays only songs by those artists, and it can be created only once the choice is big enough in songs and in artists (`artist_game_rule`, `rpc-functions.md §3m`); the server checks the choice again when the game is created.
 - **Start game** and **Next round** draw a song from the selected genres and decades. Songs already played in the game and videos flagged unavailable are excluded.

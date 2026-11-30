@@ -17,6 +17,17 @@
   color: var(--positive);
 }
 
+.retry {
+  min-height: 24px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* The second line comes in from 4 px lower, 200 ms after the game turns ready
    (@starting-style, no keyframes). The global reduced-motion rule shortens a
    transition but keeps its delay, so the transition is off here then. */

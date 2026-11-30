@@ -86,7 +86,12 @@ describe("useArtistPickStatus", () => {
     const { result } = renderStatus(null);
     await wait(1000);
     expect(questions).toHaveLength(0);
-    expect(result.current).toEqual({ status: null, pending: false, failed: false, fresh: false });
+    expect(result.current).toMatchObject({
+      status: null,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
   it("asks at once for the first keys, also after null", async () => {
@@ -94,9 +99,19 @@ describe("useArtistPickStatus", () => {
     rerender({ keys: [] });
     expect(questions).toHaveLength(1);
     expect(asked(0)).toEqual(new Set());
-    expect(result.current).toEqual({ status: null, pending: true, failed: false, fresh: false });
+    expect(result.current).toMatchObject({
+      status: null,
+      pending: true,
+      failed: false,
+      ready: false,
+    });
     await answer(0, NONE);
-    expect(result.current).toEqual({ status: NONE, pending: false, failed: false, fresh: true });
+    expect(result.current).toMatchObject({
+      status: NONE,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
   it("asks once, 150 ms after the last of three quick changes", async () => {
@@ -121,7 +136,12 @@ describe("useArtistPickStatus", () => {
     await wait(150);
     expect(result.current.pending).toBe(true);
     await answer(1, SOME);
-    expect(result.current).toEqual({ status: SOME, pending: false, failed: false, fresh: true });
+    expect(result.current).toMatchObject({
+      status: SOME,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
   it("drops an answer that is older than the last question", async () => {
@@ -135,7 +155,27 @@ describe("useArtistPickStatus", () => {
     expect(result.current.status).toEqual(SOME);
     expect(result.current.pending).toBe(true);
     await answer(3, READY);
-    expect(result.current).toEqual({ status: READY, pending: false, failed: false, fresh: true });
+    expect(result.current).toMatchObject({
+      status: READY,
+      pending: false,
+      failed: false,
+      ready: true,
+    });
+  });
+
+  it("asks again for A after changing away while its first request is in flight", async () => {
+    const { result, rerender } = await answered([], NONE);
+    rerender({ keys: ["zed"] });
+    await wait(150);
+    rerender({ keys: ["salt"] });
+    rerender({ keys: ["zed"] });
+    await wait(150);
+    expect(questions).toHaveLength(3);
+    expect(asked(1)).toEqual(asked(2));
+    await answer(2, SOME);
+    await answer(1, READY);
+    expect(result.current.status).toEqual(SOME);
+    expect(result.current.pending).toBe(false);
   });
 
   it("drops an old answer that lands after the newest one", async () => {
@@ -146,7 +186,12 @@ describe("useArtistPickStatus", () => {
     await wait(150);
     await answer(3, READY);
     await answer(2, MORE);
-    expect(result.current).toEqual({ status: READY, pending: false, failed: false, fresh: true });
+    expect(result.current).toMatchObject({
+      status: READY,
+      pending: false,
+      failed: false,
+      ready: true,
+    });
   });
 
   it("keeps the last status and sets failed when the call fails", async () => {
@@ -154,7 +199,12 @@ describe("useArtistPickStatus", () => {
     rerender({ keys: ["zed", "salt"] });
     await wait(150);
     await fail(2);
-    expect(result.current).toEqual({ status: SOME, pending: false, failed: true, fresh: false });
+    expect(result.current).toMatchObject({
+      status: SOME,
+      pending: false,
+      failed: true,
+      ready: false,
+    });
   });
 
   it("clears failed on the next change and asks again", async () => {
@@ -168,46 +218,64 @@ describe("useArtistPickStatus", () => {
     await wait(150);
     expect(questions).toHaveLength(4);
     await answer(3, MORE);
-    expect(result.current).toEqual({ status: MORE, pending: false, failed: false, fresh: true });
+    expect(result.current).toMatchObject({
+      status: MORE,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
-  it("stays fresh while adding a key after a ready answer, not after removing one", async () => {
+  it("clears readiness while adding or removing a key after a ready answer", async () => {
     const { result, rerender } = await answered(["zed", "salt"], READY);
     rerender({ keys: ["zed", "salt", "lamp"] });
-    expect(result.current.fresh).toBe(true);
+    expect(result.current.ready).toBe(false);
     expect(result.current.pending).toBe(true);
     rerender({ keys: ["zed"] });
-    expect(result.current.fresh).toBe(false);
+    expect(result.current.ready).toBe(false);
   });
 
-  it("is not fresh while pending after a not-ready answer", async () => {
+  it("stays unready while pending after a not-ready answer", async () => {
     const { result, rerender } = await answered(["zed"], SOME);
     rerender({ keys: ["zed", "salt"] });
     expect(result.current.pending).toBe(true);
-    expect(result.current.fresh).toBe(false);
+    expect(result.current.ready).toBe(false);
   });
 
-  it("cancels the waiting question when the keys come back to the answered set", async () => {
+  it("checks again after returning to a previously answered set", async () => {
     const { result, rerender } = await answered(["zed"], SOME);
     rerender({ keys: ["zed", "salt"] });
     await wait(100);
     rerender({ keys: ["zed"] });
-    expect(result.current).toEqual({ status: SOME, pending: false, failed: false, fresh: true });
-    await wait(1000);
-    expect(questions).toHaveLength(2);
+    expect(result.current.pending).toBe(true);
+    await wait(150);
+    expect(questions).toHaveLength(3);
+    expect(asked(2)).toEqual(new Set(["zed"]));
+    await answer(2, MORE);
+    expect(result.current).toMatchObject({
+      status: MORE,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
   it("drops a call in flight for other keys once the keys are back", async () => {
     const { result, rerender } = await answered(["zed"], SOME);
     rerender({ keys: ["zed", "salt"] });
     await wait(150);
-    expect(questions).toHaveLength(3);
     rerender({ keys: ["zed"] });
-    expect(result.current.pending).toBe(false);
     await answer(2, READY);
-    expect(result.current).toEqual({ status: SOME, pending: false, failed: false, fresh: true });
-    await wait(1000);
-    expect(questions).toHaveLength(3);
+    expect(result.current).toMatchObject({ status: SOME, pending: true, ready: false });
+    await wait(150);
+    expect(questions).toHaveLength(4);
+    await answer(3, SOME);
+    expect(result.current).toMatchObject({
+      status: SOME,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
   it("makes no new call for a new array with the same members", async () => {
@@ -217,7 +285,12 @@ describe("useArtistPickStatus", () => {
     expect(result.current.pending).toBe(false);
     await wait(1000);
     expect(questions).toHaveLength(2);
-    expect(result.current).toEqual({ status: SOME, pending: false, failed: false, fresh: true });
+    expect(result.current).toMatchObject({
+      status: SOME,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
   it("asks once under StrictMode and never shows an old answer", async () => {
@@ -232,7 +305,12 @@ describe("useArtistPickStatus", () => {
     expect(questions).toHaveLength(3);
     await answer(2, MORE);
     await answer(1, SOME);
-    expect(result.current).toEqual({ status: MORE, pending: false, failed: false, fresh: true });
+    expect(result.current).toMatchObject({
+      status: MORE,
+      pending: false,
+      failed: false,
+      ready: false,
+    });
   });
 
   it("stops asking and ignores late answers after unmount", async () => {

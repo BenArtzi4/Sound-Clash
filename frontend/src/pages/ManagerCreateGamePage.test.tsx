@@ -104,6 +104,16 @@ function renderPage(entry = "/manager/create") {
   );
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("ManagerCreateGamePage", () => {
   it("shows the small wordmark above the heading", async () => {
     vi.mocked(listGenres).mockResolvedValueOnce([]);
@@ -838,28 +848,108 @@ describe("ManagerCreateGamePage tabs", () => {
     expect(screen.getByTestId("mix-count")).toHaveTextContent(/^Check your list to see the songs$/);
   });
 
-  // The catalog can change between Check and Create: a refusal of the list
-  // itself makes the old check wrong, so the host checks the same text again.
-  it("asks for a new check when the server refuses the list on create", async () => {
+  it("keeps a newer checked list when an earlier Create is refused", async () => {
+    vi.mocked(listGenres).mockResolvedValue([ROCK]);
+    const create = deferred<CreateGameResponse>();
+    vi.mocked(createGame).mockReturnValueOnce(create.promise);
+    renderPage("/manager/create/list");
+    await pasteAndCheck();
+    fireEvent.click(createButton());
+
+    const newer = "Velvet Otters - Neon Tide";
+    const input = screen.getByTestId("setlist-input");
+    fireEvent.change(input, { target: { value: newer } });
+    vi.mocked(checkSetlist).mockResolvedValueOnce({ ...CHECKED, pool_size: 31 });
+    fireEvent.click(screen.getByTestId("setlist-check"));
+    await screen.findByTestId("setlist-result");
+    const bar = screen.getByTestId("mix-count");
+    expect(bar).toHaveTextContent("31 songs in this game");
+
+    const message = "List A can no longer play.";
+    await act(async () => create.reject(new ApiError("setlist_empty", message, 400)));
+    expect(input).toHaveValue(newer);
+    expect(bar).toHaveTextContent("31 songs in this game");
+    expect(createButton()).toBeEnabled();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    expect(checkSetlist).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])(
+    "rechecks an unchanged list after visiting another tab (returned before refusal: %s)",
+    async (returned) => {
+      vi.mocked(listGenres).mockResolvedValue([ROCK]);
+      const request = deferred<CreateGameResponse>();
+      vi.mocked(createGame).mockReturnValueOnce(request.promise);
+      renderPage("/manager/create/list");
+      await pasteAndCheck();
+      fireEvent.click(createButton());
+
+      fireEvent.click(screen.getByTestId("music-source-genres"));
+      await screen.findByLabelText(/^rock$/i);
+      if (returned) await openList();
+      const message = "List A can no longer play.";
+      const recheck = deferred<SetlistCheckResponse>();
+      vi.mocked(checkSetlist).mockReturnValueOnce(recheck.promise);
+      await act(async () => request.reject(new ApiError("setlist_empty", message, 400)));
+      expect(checkSetlist).toHaveBeenCalledTimes(2);
+      expect(checkSetlist).toHaveBeenLastCalledWith(LIST);
+      if (returned) {
+        expect(await screen.findByText(message)).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+        await openList();
+      }
+      expect(screen.getByTestId("setlist-input")).toHaveValue(LIST);
+      expect(screen.queryByTestId("setlist-result")).not.toBeInTheDocument();
+      expect(createButton()).toBeDisabled();
+      await act(async () => recheck.resolve({ ...CHECKED, pool_size: 0 }));
+      expect(createButton()).toBeDisabled();
+    },
+  );
+
+  it("keeps Home when Create succeeds after Cancel", async () => {
+    vi.mocked(listGenres).mockResolvedValue([ROCK]);
+    const create = deferred<CreateGameResponse>();
+    vi.mocked(createGame).mockReturnValueOnce(create.promise);
+    renderPage("/manager/create/list");
+    await pasteAndCheck();
+    fireEvent.click(createButton());
+    fireEvent.click(screen.getByRole("link", { name: "Cancel" }));
+    expect(await screen.findByText("home page")).toBeInTheDocument();
+
+    await act(async () => {
+      create.resolve(GAME);
+      await import("./ManagerConsolePage");
+    });
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
+    expect(getManagerToken("LLLLLL")).toBeNull();
+    expect(trackSetlistGameCreated).not.toHaveBeenCalled();
+    expect(screen.queryByText("Game LLLLLL created")).not.toBeInTheDocument();
+  });
+
+  it("rechecks the same list when the server refuses it on Create", async () => {
     vi.mocked(listGenres).mockResolvedValue([ROCK]);
     const message = "None of the songs in your list can play.";
     vi.mocked(createGame).mockRejectedValueOnce(new ApiError("setlist_empty", message, 400));
     renderPage("/manager/create/list");
     await pasteAndCheck();
     expect(screen.getByTestId("setlist-check")).toBeDisabled();
+    const recheck = deferred<SetlistCheckResponse>();
+    vi.mocked(checkSetlist).mockReturnValueOnce(recheck.promise);
     fireEvent.click(createButton());
-    // The server's message, unchanged.
     expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(vi.mocked(checkSetlist).mock.calls).toEqual([[LIST], [LIST]]);
     const bar = screen.getByTestId("mix-count");
-    await waitFor(() => expect(bar).toHaveTextContent(/^Check your list to see the songs$/));
+    expect(bar).toHaveTextContent(/^Checking your list…$/);
     expect(screen.queryByTestId("setlist-result")).not.toBeInTheDocument();
     expect(screen.getByTestId("setlist-input")).toHaveValue(LIST);
     expect(createButton()).toBeDisabled();
-    expect(screen.getByTestId("setlist-check")).toBeEnabled();
-    expect(trackSetlistGameCreated).not.toHaveBeenCalled();
-    expect(screen.getByTestId("location")).toHaveTextContent(/^\/manager\/create\/list$/);
+    expect(screen.getByTestId("setlist-check")).toBeDisabled();
 
-    // The same text, checked again.
+    await act(async () => recheck.reject(new Error("Check failed")));
+    expect(await screen.findByText("Check failed")).toBeInTheDocument();
+    expect(createButton()).toBeDisabled();
+    expect(screen.getByTestId("setlist-check")).toBeEnabled();
     vi.mocked(checkSetlist).mockResolvedValueOnce(CHECKED);
     fireEvent.click(screen.getByTestId("setlist-check"));
     expect(checkSetlist).toHaveBeenLastCalledWith(LIST);
@@ -1075,15 +1165,16 @@ describe("ManagerCreateGamePage Pick artists", () => {
     expect(lit()).toBe(0);
 
     tick(1);
-    expect(bar()).toHaveTextContent(/^1 artist · pick at least 5$/);
+    expect(bar()).toHaveTextContent(/^Checking artists…$/);
+    await waitFor(() => expect(bar()).toHaveTextContent(/^1 artist · pick at least 5$/));
     await waitFor(() => expect(lit()).toBe(1));
 
     tick(2, 2);
-    expect(bar()).toHaveTextContent(/^3 artists · pick at least 5$/);
+    await waitFor(() => expect(bar()).toHaveTextContent(/^3 artists · pick at least 5$/));
 
     // Enough artists, but the newest answer is for fewer: no verdict yet.
     tick(2, 4);
-    expect(bar()).toHaveTextContent(/^5 artists$/);
+    expect(bar()).toHaveTextContent(/^Checking artists…$/);
     await waitFor(() => expect(bar()).toHaveTextContent(/^5 artists · add more$/));
     expect(sign()).toHaveAttribute("data-ready", "false");
     expect(lit()).toBe(3);
@@ -1091,7 +1182,7 @@ describe("ManagerCreateGamePage Pick artists", () => {
     expect(createButton()).toBeDisabled();
 
     tick(1, 6);
-    expect(bar()).toHaveTextContent(/^6 artists$/);
+    expect(bar()).toHaveTextContent(/^Checking artists…$/);
     await waitFor(() => expect(sign()).toHaveAttribute("data-ready", "true"));
     expect(bar()).toHaveTextContent("6 artists · Game ready");
     const ready = within(bar()).getByText("Game ready");
@@ -1106,9 +1197,7 @@ describe("ManagerCreateGamePage Pick artists", () => {
     // The status call fails.
     vi.mocked(fetchArtistPickStatus).mockRejectedValue(new Error("offline"));
     fireEvent.click(screen.getByLabelText("Fake Artist 6"));
-    await waitFor(() =>
-      expect(bar()).toHaveTextContent(/^Could not check\. Try again in a moment\.$/),
-    );
+    await waitFor(() => expect(bar()).toHaveTextContent(/Could not check artists\./));
     expect(sign()).toHaveAttribute("data-ready", "false");
     expect(lit()).toBe(3);
     expect(screen.queryByTestId("ready-hint")).not.toBeInTheDocument();
@@ -1118,9 +1207,7 @@ describe("ManagerCreateGamePage Pick artists", () => {
   it("says so when the first status call fails, and recovers on a later tick", async () => {
     vi.mocked(fetchArtistPickStatus).mockRejectedValueOnce(new Error("offline"));
     await openArtists();
-    await waitFor(() =>
-      expect(bar()).toHaveTextContent(/^Could not check\. Try again in a moment\.$/),
-    );
+    await waitFor(() => expect(bar()).toHaveTextContent(/Could not check artists\./));
     expect(sign()).toHaveAttribute("data-ready", "false");
     expect(lit()).toBe(0);
     expect(createButton()).toBeDisabled();
@@ -1131,15 +1218,41 @@ describe("ManagerCreateGamePage Pick artists", () => {
     expect(createButton()).toBeEnabled();
   });
 
+  it("retries a failed readiness check without changing the artists", async () => {
+    await openArtists();
+    const first = deferred<ArtistPickStatus>();
+    vi.mocked(fetchArtistPickStatus).mockReturnValueOnce(first.promise);
+    tick(5);
+    const keys = ARTISTS.slice(0, 5).map((artist) => artist.key);
+    await waitFor(() => expect(fetchArtistPickStatus).toHaveBeenLastCalledWith(keys));
+    await act(async () => first.reject(new Error("offline")));
+    expect(createButton()).toBeDisabled();
+
+    const retry = deferred<ArtistPickStatus>();
+    vi.mocked(fetchArtistPickStatus).mockReturnValueOnce(retry.promise);
+    const retryButton = screen.getByRole("button", { name: "Retry artist check" });
+    retryButton.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(within(bar()).getByText("Checking artists…")).toHaveFocus();
+    expect(screen.getByLabelText("Fake Artist 5")).toBeChecked();
+    expect(bar()).toHaveTextContent("Checking artists");
+    expect(createButton()).toBeDisabled();
+    await waitFor(() =>
+      expect(vi.mocked(fetchArtistPickStatus).mock.calls.slice(-2)).toEqual([[keys], [keys]]),
+    );
+    await act(async () => retry.resolve(statusFor(keys)));
+    expect(sign()).toHaveAttribute("data-ready", "true");
+    expect(createButton()).toBeEnabled();
+  });
+
   it("hides the second line at 10 artists", async () => {
     await openArtists();
     tick(9);
     await waitFor(() => expect(screen.getByTestId("ready-hint")).toBeInTheDocument());
     expect(bar()).toHaveTextContent("9 artists · Game ready");
 
-    // More artists keep a ready game ready: no wait for the answer.
     tick(1, 10);
-    expect(bar()).toHaveTextContent(/^10 artists · Game ready$/);
+    await waitFor(() => expect(bar()).toHaveTextContent(/^10 artists · Game ready$/));
     expect(screen.queryByTestId("ready-hint")).not.toBeInTheDocument();
     expect(sign()).toHaveAttribute("data-ready", "true");
   });
@@ -1156,9 +1269,10 @@ describe("ManagerCreateGamePage Pick artists", () => {
     await waitFor(() => expect(createButton()).toBeEnabled());
     expect(bar()).toHaveTextContent("5 artists · Game ready");
 
-    // One more: still ready, but Create waits for the newest answer.
     tick(1, 6);
-    expect(bar()).toHaveTextContent("6 artists · Game ready");
+    expect(bar()).toHaveTextContent("Checking artists");
+    expect(bar()).not.toHaveTextContent("Game ready");
+    expect(sign()).toHaveAttribute("data-ready", "false");
     expect(createButton()).toBeDisabled();
     await status.answer();
     await waitFor(() => expect(createButton()).toBeEnabled());
@@ -1166,7 +1280,7 @@ describe("ManagerCreateGamePage Pick artists", () => {
     // One less: a ready answer for more artists says nothing about fewer, so
     // the bars are not green until the answer.
     fireEvent.click(screen.getByLabelText("Fake Artist 6"));
-    expect(bar()).toHaveTextContent(/^5 artists$/);
+    expect(bar()).toHaveTextContent(/^Checking artists…$/);
     expect(sign()).toHaveAttribute("data-ready", "false");
     expect(lit()).toBe(3);
     expect(createButton()).toBeDisabled();
@@ -1196,22 +1310,67 @@ describe("ManagerCreateGamePage Pick artists", () => {
     expect(screen.getByText("Game AAAAAA created")).toBeInTheDocument();
   });
 
-  it("says to pick more when the server refuses the choice", async () => {
+  it("keeps the ticks and rechecks the same artists after a readiness refusal", async () => {
     const message = "Pick more artists to start.";
-    vi.mocked(createGame).mockRejectedValueOnce(new ApiError("artists_not_enough", message, 400));
+    const create = deferred<CreateGameResponse>();
+    vi.mocked(createGame).mockReturnValueOnce(create.promise);
+    await openArtists();
+    tick(5);
+    await waitFor(() => expect(createButton()).toBeEnabled());
+
+    const recheck = deferred<ArtistPickStatus>();
+    vi.mocked(fetchArtistPickStatus).mockReturnValueOnce(recheck.promise);
+    fireEvent.click(createButton());
+    await act(async () => create.reject(new ApiError("artists_not_enough", message, 400)));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    for (const artist of ARTISTS.slice(0, 5)) {
+      expect(screen.getByLabelText(artist.name)).toBeChecked();
+    }
+    expect(bar()).toHaveTextContent("Checking artists");
+    expect(sign()).toHaveAttribute("data-ready", "false");
+    expect(createButton()).toBeDisabled();
+    const keys = ARTISTS.slice(0, 5).map((artist) => artist.key);
+    await waitFor(() =>
+      expect(vi.mocked(fetchArtistPickStatus).mock.calls.slice(-2)).toEqual([[keys], [keys]]),
+    );
+    await act(async () => recheck.resolve({ ...statusFor(keys), ready: false, level: 3 }));
+    expect(bar()).toHaveTextContent("5 artists · add more");
+    expect(createButton()).toBeDisabled();
+  });
+
+  it("keeps a newer ready artist selection when its earlier Create is refused", async () => {
+    const create = deferred<CreateGameResponse>();
+    vi.mocked(createGame).mockReturnValueOnce(create.promise);
+    await openArtists();
+    tick(5);
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    fireEvent.click(createButton());
+
+    tick(1, 6);
+    await waitFor(() => expect(bar()).toHaveTextContent("6 artists · Game ready"));
+    const asked = vi.mocked(fetchArtistPickStatus).mock.calls.length;
+    const message = "The earlier artist selection is too small.";
+    await act(async () => create.reject(new ApiError("artists_not_enough", message, 400)));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Fake Artist 6")).toBeChecked();
+    expect(bar()).toHaveTextContent("6 artists · Game ready");
+    expect(createButton()).toBeEnabled();
+    expect(fetchArtistPickStatus).toHaveBeenCalledTimes(asked);
+  });
+
+  it("keeps artist readiness after a generic Create failure", async () => {
+    const message = "Something went wrong.";
+    vi.mocked(createGame).mockRejectedValueOnce(new ApiError("internal_error", message, 500));
     await openArtists();
     tick(5);
     await waitFor(() => expect(createButton()).toBeEnabled());
     const asked = vi.mocked(fetchArtistPickStatus).mock.calls.length;
 
     fireEvent.click(createButton());
-    // The server's message, unchanged.
     expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.getByTestId("location")).toHaveTextContent(/^\/manager\/create\/artists$/);
-    expect(trackArtistGameCreated).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Fake Artist 5")).toBeChecked();
-    await waitFor(() => expect(createButton()).toBeEnabled());
-    // The status is not asked again: the next tick asks.
+    expect(sign()).toHaveAttribute("data-ready", "true");
+    expect(createButton()).toBeEnabled();
     expect(fetchArtistPickStatus).toHaveBeenCalledTimes(asked);
   });
 
@@ -1264,8 +1423,9 @@ describe("ManagerCreateGamePage Pick artists", () => {
     fireEvent.change(screen.getByTestId("artist-search"), { target: { value: "Qwxyz" } });
     const link = screen.getByRole("link", { name: "My own list" });
     expect(link).toHaveAttribute("href", "/manager/create/list?test=1");
-    fireEvent.click(link);
-    expect(await screen.findByTestId("setlist-input")).toBeInTheDocument();
+    link.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByTestId("setlist-input")).toHaveFocus();
     expect(screen.getByTestId("location")).toHaveTextContent(/^\/manager\/create\/list\?test=1$/);
   });
 

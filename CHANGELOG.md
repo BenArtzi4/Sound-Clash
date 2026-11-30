@@ -172,6 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-11-30: Host setup keeps readiness with the current song list or artist selection, offers a retry after failed checks, and stays on Home when Cancel is pressed during Create. (26d8424)
 - 2026-11-30: My own list recognizes curated artist names with separators just as Pick artists does, so a band name brings in songs by that band. (78f7e85)
 - 2026-11-29: The host can start the first round whichever YouTube resource loads first, and can retry if the player script fails to load. (1386220)
 - 2026-11-24: Hosts can use **Play song** or **Retry playback** to start a silent song from its cue point and keep the current round. (#439)

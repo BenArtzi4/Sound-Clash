@@ -72,6 +72,7 @@ from app.models.games import (
     TeamRejoinTokenResponse,
 )
 from app.services.codes import generate_unique_code
+from app.services.setlist_catalog import reset_catalog_index_cache
 from app.services.setlist_matcher import LineResult, SetlistMatch
 from app.services.setlist_reader import read_and_match
 from app.services.setlist_text import ListLine, clean_title, norm
@@ -551,7 +552,12 @@ async def _create_list_game(
     inserted = await _insert_new_game(client, [], [], is_test)
     code = inserted["game_code"]
     # list_total counts every song line, found or not: the check's lines_total.
-    await anyio.to_thread.run_sync(_save_pool_blocking, client, code, match, len(matched.lines))
+    try:
+        await anyio.to_thread.run_sync(_save_pool_blocking, client, code, match, len(matched.lines))
+    except SetlistError:
+        # The live save rejected every matched song. Refresh before the next check.
+        reset_catalog_index_cache(if_index=matched.index)
+        raise
     await anyio.to_thread.run_sync(_record_demand_blocking, client, code, match.results)
 
     summary = {
