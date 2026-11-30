@@ -155,7 +155,7 @@ async def _unavailable_at(db, song_id):
 
 
 async def test_commit_flags_dead_clears_ok_leaves_unknown(
-    admin_client, db, monkeypatch
+    admin_client, client, db, monkeypatch
 ) -> None:
     """The three verdicts map to the three write behaviors: 404 flags, 200
     clears a previously-flagged song, anything ambiguous never writes."""
@@ -176,11 +176,20 @@ async def test_commit_flags_dead_clears_ok_leaves_unknown(
         {"deadVIDEO01": "dead", "aliveVIDEO1": "ok", "unknownVID1": "unknown"},
     )
 
+    check = {"text": "Test Artist - Gone\nTest Artist - Back\nTest Artist - Maybe"}
+    before = await client.post("/setlists/check", json=check)
+    assert before.status_code == 200, before.text
+    assert [song["title"] for song in before.json()["ready"]] == ["Gone"]
+
     resp = await admin_client.post("/admin/songs/check-availability", json={"commit": True})
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["flagged"] == 1
     assert body["cleared"] == 1
+
+    after = await client.post("/setlists/check", json=check)
+    assert after.status_code == 200, after.text
+    assert [song["title"] for song in after.json()["ready"]] == ["Back"]
 
     assert await _unavailable_at(db, dead_id) is not None  # 404 -> flagged
     assert await _unavailable_at(db, restored_id) is None  # 200 -> cleared
