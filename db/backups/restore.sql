@@ -1,8 +1,8 @@
 -- db/backups/restore.sql
 --
 -- Idempotent disaster-recovery restore of the durable song catalog
--- (genres, songs, song_genres) and of the two durable setlist tables
--- (artist_aliases, song_demand; migration 061) from the deterministic CSV dumps
+-- (genres, songs, song_genres), setlist support (artist_aliases, song_demand),
+-- and curated artist_whole_names from the deterministic CSV dumps
 -- in this directory. The CSVs are NOT in the repo (it is public): the weekly
 -- .github/workflows/catalog-backup.yml run (Mon 04:17 UTC) keeps them as an
 -- encrypted workflow artifact for 90 days. Download the newest one and decrypt
@@ -12,15 +12,16 @@
 --
 --     psql "$SUPABASE_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/backups/restore.sql
 --
--- An archive made before 2026-11-24 has no artist_aliases.csv / song_demand.csv;
--- restore it with `-v skip_setlist_tables=1` added to that command.
+-- For a catalog-only archive, add `-v skip_setlist_tables=1`.
+-- If the setlist CSVs are present but artist_whole_names.csv is absent,
+-- add `-v skip_artist_whole_names=1` instead.
 --
 -- Behaviour: each CSV is loaded into a staging table and its rows are INSERTed
 -- into the live table with ON CONFLICT DO NOTHING. Rows that already exist are
 -- left untouched, so this REFILLS deletions without ever destroying live data
 -- and is safe to run repeatedly (a second run inserts zero rows). Insert order
--- respects the foreign keys: genres, then songs, then song_genres; the two
--- setlist tables have none. Everything is one transaction: any error restores
+-- respects the foreign keys: genres, then songs, then song_genres. The
+-- support tables have none. Everything is one transaction: any error restores
 -- nothing.
 --
 -- Column-agnostic: the staging tables are created `LIKE` the live tables and the
@@ -56,13 +57,20 @@ CREATE TEMP TABLE _restore_song_genres (LIKE public.song_genres) ON COMMIT DROP;
 \copy _restore_song_genres FROM 'db/backups/song_genres.csv' WITH (FORMAT csv, HEADER true)
 
 \if :{?skip_setlist_tables}
-\echo 'skip_setlist_tables is set: artist_aliases and song_demand are not restored'
+\echo 'skip_setlist_tables is set: restoring only genres, songs and song_genres'
 \else
 CREATE TEMP TABLE _restore_artist_aliases (LIKE public.artist_aliases) ON COMMIT DROP;
 \copy _restore_artist_aliases FROM 'db/backups/artist_aliases.csv' WITH (FORMAT csv, HEADER true)
 
 CREATE TEMP TABLE _restore_song_demand (LIKE public.song_demand) ON COMMIT DROP;
 \copy _restore_song_demand FROM 'db/backups/song_demand.csv' WITH (FORMAT csv, HEADER true)
+
+\if :{?skip_artist_whole_names}
+\echo 'skip_artist_whole_names is set: skipping artist_whole_names'
+\else
+CREATE TEMP TABLE _restore_artist_whole_names (LIKE public.artist_whole_names) ON COMMIT DROP;
+\copy _restore_artist_whole_names FROM 'db/backups/artist_whole_names.csv' WITH (FORMAT csv, HEADER true)
+\endif
 \endif
 
 -- 2. One INSERT per loaded table, in foreign-key order, naming only the live
@@ -76,7 +84,8 @@ SELECT format('INSERT INTO public.%1$I (%2$s) SELECT %2$s FROM pg_temp.%3$I ON C
                (2, 'songs', 'id'),
                (3, 'song_genres', 'song_id, genre_id'),
                (4, 'artist_aliases', 'alias'),
-               (5, 'song_demand', 'line_key')) AS r(step, tbl, conflict)
+               (5, 'song_demand', 'line_key'),
+               (6, 'artist_whole_names', 'name')) AS r(step, tbl, conflict)
   JOIN information_schema.columns c
     ON c.table_schema = 'public' AND c.table_name = r.tbl AND c.is_generated = 'NEVER'
  WHERE to_regclass('pg_temp._restore_' || r.tbl) IS NOT NULL
