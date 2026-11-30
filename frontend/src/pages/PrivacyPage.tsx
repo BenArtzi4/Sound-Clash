@@ -29,6 +29,13 @@ const SECTIONS: ReadonlyArray<{ title: string; items: ReadonlyArray<string> }> =
     ],
   },
   {
+    title: "Pasted song lists",
+    items: [
+      "When you create a game from a pasted list, we keep the artist and title, or the single search term, for songs we could not find. We count requests to help decide which songs to add. The queue excludes test games and list checks.",
+      "Only the maintainer can read this queue, and entries have no automatic expiry. New entries keep only the parsed song information from your list. Older entries may still contain other fields from the pasted row.",
+    ],
+  },
+  {
     title: "On your device",
     items: [
       "Your browser keeps the host key or your team's key for each game, so a refresh keeps you in it, a note that this browser has hosted before, and a random visit id for the usage events that is cleared when the tab closes.",
@@ -110,7 +117,7 @@ export function PrivacyPage() {
             Write to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> with any question, or
             to have a game's data removed sooner.
           </p>
-          <p className={styles.updated}>Updated 1 November 2026.</p>
+          <p className={styles.updated}>Updated 30 November 2026.</p>
         </section>
 
         <div className={styles.backRow}>

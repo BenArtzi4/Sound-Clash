@@ -199,7 +199,9 @@ async def _seed_setlist_catalog(db) -> dict[str, uuid.UUID]:
 
 
 async def _create_from_list(client, text: str, **extra: Any) -> Any:
-    return await client.post("/games", json={"setlist": {"text": text}, **extra})
+    return await client.post(
+        "/games", json={"setlist": {"text": text}, **extra}, headers={"User-Agent": PHONE_UA}
+    )
 
 
 async def _pool(db, code: str) -> dict[str, int]:
@@ -291,6 +293,55 @@ async def test_create_with_setlist_records_demand(client, db) -> None:
     ]
 
 
+async def test_csv_demand_keeps_only_parsed_song_fields_from_real_games(client, db) -> None:
+    await _seed_setlist_catalog(db)
+    text = (
+        "Artist,Title,Comment,Location\n"
+        "Velvet Comet,Paper Lanterns,,\n"
+        "Nobody,Lost Map,keep-out-comment,keep-out-location\n"
+        ",Lone Lookup,keep-out-other-comment,keep-out-other-location"
+    )
+    expected = [
+        {"line_key": "lone lookup", "raw_line": "Lone Lookup", "request_count": 1},
+        {"line_key": "lost map nobody", "raw_line": "Nobody - Lost Map", "request_count": 1},
+    ]
+    query = "SELECT line_key, raw_line, request_count FROM song_demand ORDER BY line_key"
+
+    resp = await _create_from_list(client, text)
+    assert resp.status_code == 201, resp.text
+    assert [dict(row) for row in await db.fetch(query)] == expected
+
+    resp = await _create_from_list(client, text)
+    assert resp.status_code == 201, resp.text
+    expected = [{**row, "request_count": 2} for row in expected]
+    assert [dict(row) for row in await db.fetch(query)] == expected
+
+    resp = await client.post(
+        "/games",
+        json={"setlist": {"text": text + "\nNobody,Test Only,,"}},
+        headers={"User-Agent": PHONE_UA, "X-Sound-Clash-Test": "1"},
+    )
+    assert resp.status_code == 201, resp.text
+    assert await db.fetchval(
+        "SELECT is_test FROM game_secrets WHERE game_code = $1", resp.json()["game_code"]
+    ) is True
+    assert [dict(row) for row in await db.fetch(query)] == expected
+
+
+async def test_short_csv_row_with_only_unrelated_cells_records_no_demand(client, db) -> None:
+    await _seed_setlist_catalog(db)
+    text = (
+        "Comment,Location,Artist,Title\n"
+        ",,Velvet Comet,Paper Lanterns\n"
+        "keep-out-comment,keep-out-location"
+    )
+
+    resp = await _create_from_list(client, text)
+
+    assert resp.status_code == 201, resp.text
+    assert await _count(db, "song_demand") == 0
+
+
 # A playlist export (Exportify's columns): the row is artist and title, and
 # its URI, album and duration cells are not part of the song.
 EXPORT_HEADER = "Track URI,Track Name,Artist Name(s),Album Name,Duration (ms)"
@@ -338,7 +389,7 @@ async def test_one_create_naming_a_missing_song_twice_counts_it_once(client, db)
     assert [dict(row) for row in rows] == [
         {
             "line_key": "nobody not a real song",
-            "raw_line": "1. Not A Real Song - Nobody",
+            "raw_line": "Not A Real Song - Nobody",
             "request_count": 1,
         }
     ]
@@ -622,7 +673,9 @@ async def test_a_lone_surrogate_in_the_list_is_dropped_not_a_500(
     await _seed_setlist_catalog(db)
     raw = ('{"setlist": {"text": "' + text + '"}}').encode("ascii")
 
-    resp = await client.post("/games", content=raw, headers={"Content-Type": "application/json"})
+    resp = await client.post(
+        "/games", content=raw, headers={"Content-Type": "application/json", "User-Agent": PHONE_UA}
+    )
 
     assert resp.status_code == status, resp.text
     if status == 400:
@@ -678,7 +731,7 @@ async def test_list_game_keeps_the_test_flag(client, db, user_agent: str, is_tes
 
     resp = await client.post(
         "/games",
-        json={"setlist": {"text": "Velvet Comet - Paper Lanterns"}},
+        json={"setlist": {"text": "Velvet Comet - Paper Lanterns\nNobody - Lost Map"}},
         headers={"User-Agent": user_agent},
     )
 
@@ -687,6 +740,7 @@ async def test_list_game_keeps_the_test_flag(client, db, user_agent: str, is_tes
         "SELECT is_test FROM game_secrets WHERE game_code = $1", resp.json()["game_code"]
     )
     assert flag is is_test
+    assert await _count(db, "song_demand") == (0 if is_test else 1)
 
 
 async def test_genre_game_answer_is_unchanged_but_for_a_null_setlist(client, db) -> None:

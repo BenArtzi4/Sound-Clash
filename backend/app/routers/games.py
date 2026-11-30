@@ -24,9 +24,9 @@ A game from a pasted list (custom setlists, migrations 060-061): create-game
 repeats the check's match (``read_and_match``) before any row exists, inserts
 the game with no genres and no decades, and saves the match as the game's song
 pool with the service-role-only RPC ``save_game_setlist``; if that save fails,
-the game row is deleted again. Then ``record_song_demand`` counts the lines
-the catalog lacks, and a failure there is only logged. The backend touches
-``game_setlists`` / ``game_song_pool`` only through these RPCs.
+the game row is deleted again. For a non-test game, ``record_song_demand``
+then counts the songs the catalog lacks, and a failure there is only logged.
+The backend touches ``game_setlists`` / ``game_song_pool`` only through these RPCs.
 
 A game from chosen artists (Pick artists, migration 062): create-game asks
 ``artist_pick_status`` before any row exists and refuses a choice that is not
@@ -290,20 +290,23 @@ def _demand_entry(result: LineResult) -> tuple[str, str] | None:
     """(line_key, raw_line) for a line the catalog lacks; None to skip it.
 
     Only ``not_in_catalog`` lines count: a song name several songs share is in
-    the catalog. A key that is empty or over ``MAX_DEMAND_KEY_BYTES``, and a
+    the catalog. Incomplete CSV or TSV rows can fall back to free text for
+    matching, which can include unrelated cells. Skip them for demand.
+    A key that is empty or over ``MAX_DEMAND_KEY_BYTES``, and a
     line with a NUL character (Postgres text cannot hold one), are skipped.
-    ``raw_line`` is the line as the host wrote it, cut to
-    ``MAX_DEMAND_LINE_CHARS`` characters.
+    ``raw_line`` is the parsed artist/title pair or single lookup term, cut
+    to ``MAX_DEMAND_LINE_CHARS`` characters.
     """
-    if result.reason != "not_in_catalog":
+    line = result.line
+    if result.reason != "not_in_catalog" or line.from_incomplete_row:
         return None
-    raw = result.line.raw
-    key = _demand_key(result.line)
-    if not key or "\x00" in key or "\x00" in raw:
+    key = _demand_key(line)
+    if not key or "\x00" in key or "\x00" in line.raw:
         return None
     if len(key.encode("utf-8")) > MAX_DEMAND_KEY_BYTES:
         return None
-    return key, raw[:MAX_DEMAND_LINE_CHARS]
+    display = line.left if line.right is None else f"{line.left} - {line.right}"
+    return key, display[:MAX_DEMAND_LINE_CHARS]
 
 
 def _demand_entries(results: Sequence[LineResult]) -> dict[str, str]:
@@ -558,7 +561,8 @@ async def _create_list_game(
         # The live save rejected every matched song. Refresh before the next check.
         reset_catalog_index_cache(if_index=matched.index)
         raise
-    await anyio.to_thread.run_sync(_record_demand_blocking, client, code, match.results)
+    if not is_test:
+        await anyio.to_thread.run_sync(_record_demand_blocking, client, code, match.results)
 
     summary = {
         "list_songs": len(match.list_song_ids),

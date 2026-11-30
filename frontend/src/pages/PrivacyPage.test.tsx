@@ -18,6 +18,7 @@ describe("PrivacyPage", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Privacy" })).toBeInTheDocument();
     for (const name of [
       "While you play",
+      "Pasted song lists",
       "On your device",
       "Usage and errors",
       "Services that handle this data",
