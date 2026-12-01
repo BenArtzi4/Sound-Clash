@@ -172,6 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-12-01: Host setup loads genres and song counts when Genres opens, and lets hosts retry there if either fails. (c52d83c)
 - 2026-12-01: Hosts can create a Pick artists game when their ready selection includes a long artist name. (0c78675)
 - 2026-12-01: My own list recognizes title-first tracks with dashes in the title and counts each quoted multiline CSV or TSV song once. (3664aa1)
 - 2026-12-01: My own list shows lines read before checking and then shows distinct songs matched from the list, extra songs by the same artists, and unmatched lines. (93fc796)

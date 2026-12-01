@@ -535,12 +535,6 @@ describe("ManagerCreateGamePage", () => {
     });
   });
 
-  it("shows an error if listGenres fails", async () => {
-    vi.mocked(listGenres).mockRejectedValueOnce(new Error("offline"));
-    renderPage();
-    await waitFor(() => expect(screen.getByText(/offline/i)).toBeInTheDocument());
-  });
-
   it("Cancel returns to home", async () => {
     vi.mocked(listGenres).mockResolvedValueOnce([]);
     renderPage();
@@ -651,6 +645,99 @@ describe("ManagerCreateGamePage tabs", () => {
     expect(screen.queryByText("Release decade")).not.toBeInTheDocument();
     expect(screen.getByTestId("music-source-panel")).toHaveAttribute("role", "tabpanel");
   });
+
+  it.each([
+    { source: "list", control: "setlist-input" },
+    { source: "artists", control: "artist-search" },
+  ])(
+    "defers genre requests from /manager/create/$source and reuses the results",
+    async ({ source, control }) => {
+      vi.mocked(listGenres).mockResolvedValue([ROCK]);
+      vi.mocked(loadSongPool).mockResolvedValue([
+        { decade: 1980, genre_ids: ["g1"], song_count: 3 },
+      ]);
+      vi.mocked(loadPickableArtists).mockResolvedValue([]);
+      vi.mocked(fetchArtistPickStatus).mockResolvedValue({
+        ready: false,
+        level: 0,
+        levels: 4,
+        minArtists: 5,
+      });
+      renderPage(`/manager/create/${source}`);
+      await screen.findByTestId(control);
+      expect(getHealth).toHaveBeenCalledTimes(1);
+      expect(
+        [listGenres, loadSongPool].map((request) => vi.mocked(request).mock.calls.length),
+      ).toEqual([0, 0]);
+
+      fireEvent.click(screen.getByTestId("music-source-genres"));
+      fireEvent.click(await screen.findByLabelText("Rock"));
+      fireEvent.click(screen.getByLabelText("80s"));
+      expect(await screen.findByText("Only a few songs in this mix.")).toBeInTheDocument();
+      expect(listGenres).toHaveBeenCalledTimes(1);
+      expect(loadSongPool).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByTestId(`music-source-${source}`));
+      await screen.findByTestId(control);
+      fireEvent.click(screen.getByTestId("music-source-genres"));
+      expect(await screen.findByLabelText("Rock")).toBeChecked();
+      expect(screen.getByLabelText("80s")).toBeChecked();
+      expect(screen.getByText("Only a few songs in this mix.")).toBeInTheDocument();
+      expect(listGenres).toHaveBeenCalledTimes(1);
+      expect(loadSongPool).toHaveBeenCalledTimes(1);
+      expect(getHealth).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("makes one of each genre request on direct entry to /manager/create", async () => {
+    vi.mocked(listGenres).mockResolvedValue([ROCK]);
+    vi.mocked(loadSongPool).mockResolvedValue([{ decade: 1980, genre_ids: ["g1"], song_count: 3 }]);
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Rock"));
+    expect(await screen.findByText("Only a few songs in this mix.")).toBeInTheDocument();
+    expect(listGenres).toHaveBeenCalledTimes(1);
+    expect(loadSongPool).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["names", "counts"] as const)(
+    "keeps genre load failures for %s in Genres and retries only the failed read",
+    async (failedRead) => {
+      const names = deferred<Awaited<ReturnType<typeof listGenres>>>();
+      const counts = deferred<Awaited<ReturnType<typeof loadSongPool>>>();
+      const pool = [{ decade: 1980, genre_ids: ["g1"], song_count: 3 }];
+      vi.mocked(listGenres).mockReturnValueOnce(names.promise).mockResolvedValue([ROCK]);
+      vi.mocked(loadSongPool).mockReturnValueOnce(counts.promise).mockResolvedValue(pool);
+      renderPage("/manager/create/list");
+      await pasteAndCheck();
+      expect(createButton()).toBeEnabled();
+
+      fireEvent.click(screen.getByTestId("music-source-genres"));
+      await openList();
+      await act(async () => {
+        if (failedRead === "names") {
+          names.reject(new Error("offline"));
+          counts.resolve(pool);
+        } else {
+          names.resolve([ROCK]);
+          counts.resolve(null);
+        }
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Notifications" })).not.toBeInTheDocument();
+      expect(screen.getByTestId("setlist-input")).toHaveValue(LIST);
+      expect(screen.getByTestId("setlist-result")).toBeInTheDocument();
+      expect(createButton()).toBeEnabled();
+
+      fireEvent.click(screen.getByTestId("music-source-genres"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/could not load/i);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      fireEvent.click(await screen.findByLabelText("Rock"));
+      expect(await screen.findByText("Only a few songs in this mix.")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(listGenres).toHaveBeenCalledTimes(failedRead === "names" ? 2 : 1);
+      expect(loadSongPool).toHaveBeenCalledTimes(failedRead === "counts" ? 2 : 1);
+    },
+  );
 
   it("goes to /manager/create for an unknown tab", async () => {
     vi.mocked(listGenres).mockResolvedValue([ROCK]);
