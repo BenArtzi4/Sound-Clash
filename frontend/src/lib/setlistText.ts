@@ -57,66 +57,78 @@ interface Columns {
   title: number;
 }
 
-/** The non-blank lines of a paste, with its invisible marks removed. */
+/** Physical lines, with invisible marks removed. */
 function pasteRows(text: string): string[] {
-  return text
-    .replace(INVISIBLE, "")
-    .replaceAll(UNIT_SEPARATOR, " ")
-    .split(LINE_BREAK)
-    .filter((row) => row.trim() !== "");
+  return text.replace(INVISIBLE, "").replaceAll(UNIT_SEPARATOR, " ").split(LINE_BREAK);
 }
 
-function isComment(row: string): boolean {
-  return COMMENT.test(row.trimStart());
+function isDataRow(row: string): boolean {
+  return row.trim() !== "" && !COMMENT.test(row.trimStart());
 }
 
 function hasLetterOrDigit(s: string): boolean {
   return LETTER_OR_DIGIT.test(s);
 }
 
-// One CSV or TSV line split into cells as Python's csv module reads it: a
+// One CSV or TSV record split into cells as Python's csv module reads it: a
 // quote opens a quoted cell only at the start of a cell, "" inside one is a
-// quote, and text after its closing quote is kept.
-function csvCells(line: string, delimiter: string): string[] {
+// quote, and text after its closing quote is kept. A quoted cell can continue
+// onto the next physical line, including a blank or comment-looking line.
+function csvCells(line: string, delimiter: string, nextLine?: () => string | undefined): string[] {
   const cells: string[] = [];
   let cell = "";
   let quoted = false;
   let cellStart = true;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line.charAt(i);
-    if (quoted) {
-      if (ch !== '"') {
-        cell += ch;
-      } else if (line.charAt(i + 1) === '"') {
-        cell += '"';
-        i++;
+  while (true) {
+    for (let i = 0; i < line.length; i++) {
+      const ch = line.charAt(i);
+      if (quoted) {
+        if (ch !== '"') {
+          cell += ch;
+        } else if (line.charAt(i + 1) === '"') {
+          cell += '"';
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else if (ch === delimiter) {
+        cells.push(cell);
+        cell = "";
+        cellStart = true;
+        continue;
+      } else if (ch === '"' && cellStart) {
+        quoted = true;
       } else {
-        quoted = false;
+        cell += ch;
       }
-    } else if (ch === delimiter) {
-      cells.push(cell);
-      cell = "";
-      cellStart = true;
-      continue;
-    } else if (ch === '"' && cellStart) {
-      quoted = true;
-    } else {
-      cell += ch;
+      cellStart = false;
     }
-    cellStart = false;
+    const continuation = quoted ? nextLine?.() : undefined;
+    if (continuation === undefined) break;
+    cell += "\n";
+    line = continuation;
   }
   cells.push(cell);
   return cells;
 }
 
-/** Where the artist and the title are, when this line is a CSV or TSV header. */
-function csvColumns(header: string): Columns | null {
-  const delimiter = header.includes("\t") ? "\t" : ",";
-  const cells = csvCells(header, delimiter).map((c) => c.trim().toLowerCase());
-  const title = cells.findIndex((c) => TITLE_COLUMNS.has(c));
-  const artist = cells.findIndex((c) => c.startsWith("artist") && !NOT_A_NAME.test(c));
-  if (title === -1 || artist === -1) return null;
-  return { delimiter, artist, title };
+/** The named columns and the start of the data when a header is recognized. */
+function csvHeader(rows: string[], start: number): { columns: Columns | null; dataStart: number } {
+  const header = rows[start] ?? "";
+  const delimiters = header.includes("\t") ? ["\t", ","] : [",", "\t"];
+  for (const delimiter of delimiters) {
+    let next = start + 1;
+    const cells = csvCells(header, delimiter, () =>
+      next < rows.length ? rows[next++] : undefined,
+    ).map((c) => c.trim().toLowerCase());
+    const title = cells.findIndex((c) => TITLE_COLUMNS.has(c));
+    const artist = cells.findIndex((c) => c.startsWith("artist") && !NOT_A_NAME.test(c));
+    if (title !== -1 && artist !== -1)
+      return { columns: { delimiter, artist, title }, dataStart: next };
+    // A quoted first cell can hide the delimiter on a later physical line.
+    if (next === start + 1) break;
+  }
+  return { columns: null, dataStart: start };
 }
 
 function linkSite(link: string): LinkSite {
@@ -128,42 +140,48 @@ function linkSite(link: string): LinkSite {
 }
 
 /**
- * The rows the server reads in a paste: no empty lines, no "# " comments and
- * no CSV or TSV header, with the header's columns when there is one.
+ * Read song, link and empty records, using columns only after a recognized header.
  */
-function listRows(text: string): { rows: string[]; columns: Columns | null } {
-  let rows = pasteRows(text);
+function* readRows(text: string): Generator<"song" | LinkSite | null> {
+  const rows = pasteRows(text);
   // The header is looked for before comments are dropped: a table copied from
   // a playlist page heads its track-number column "#". Otherwise the header
   // is the first line left once comments are dropped.
-  const first = rows[0];
-  let columns = first === undefined ? null : csvColumns(first);
-  if (columns !== null) rows = rows.slice(1);
-  rows = rows.filter((row) => !isComment(row));
-  const next = rows[0];
-  if (columns === null && next !== undefined) {
-    columns = csvColumns(next);
-    if (columns !== null) rows = rows.slice(1);
+  let first = rows.findIndex((row) => row.trim() !== "");
+  if (first === -1) return;
+  let { columns, dataStart } = csvHeader(rows, first);
+  if (columns === null && !isDataRow(rows[first] ?? "")) {
+    first = rows.findIndex(isDataRow);
+    if (first === -1) return;
+    ({ columns, dataStart } = csvHeader(rows, first));
   }
-  return { rows, columns };
-}
 
-/** What the server reads in one row: a song line, a link (its site), or null. */
-function readRow(row: string, columns: Columns | null): "song" | LinkSite | null {
-  // A table row is read by its artist and title cells; a row with too few
-  // cells is read as a plain line.
-  if (columns !== null) {
-    const cells = csvCells(row, columns.delimiter);
-    if (cells.length > Math.max(columns.artist, columns.title)) {
-      const named = [cells[columns.artist], cells[columns.title]].some(
-        (name) => name !== undefined && hasLetterOrDigit(name),
-      );
-      return named ? "song" : null;
+  const remaining = rows.slice(dataStart).values();
+  for (const firstRow of remaining) {
+    if (!isDataRow(firstRow)) continue;
+    let row = firstRow;
+    if (columns !== null) {
+      const cells = csvCells(row, columns.delimiter, () => {
+        const next = remaining.next();
+        if (next.done) return undefined;
+        row += "\n" + next.value;
+        return next.value;
+      });
+      if (cells.length > Math.max(columns.artist, columns.title)) {
+        const named = [cells[columns.artist], cells[columns.title]].some(
+          (name) => name !== undefined && hasLetterOrDigit(name),
+        );
+        yield named ? "song" : null;
+        continue;
+      }
     }
+    const body = row.trim().replace(NUMBERING, "");
+    yield LINK.test(body)
+      ? linkSite(body)
+      : hasLetterOrDigit(body.replace(/\s+/g, " ").trim().replace(DURATION, ""))
+        ? "song"
+        : null;
   }
-  const body = row.trim().replace(NUMBERING, "");
-  if (LINK.test(body)) return linkSite(body);
-  return hasLetterOrDigit(body.replace(/\s+/g, " ").trim().replace(DURATION, "")) ? "song" : null;
 }
 
 /**
@@ -173,8 +191,7 @@ function readRow(row: string, columns: Columns | null): "song" | LinkSite | null
  * trailing duration do not drop a line.
  */
 export function countSongLines(text: string): number {
-  const { rows, columns } = listRows(text);
-  return rows.filter((row) => readRow(row, columns) === "song").length;
+  return Array.from(readRows(text)).filter((row) => row === "song").length;
 }
 
 /**
@@ -184,10 +201,8 @@ export function countSongLines(text: string): number {
  * a mix. Null when the list has a song line, or no link.
  */
 export function detectLinks(text: string): LinkSite | null {
-  const { rows, columns } = listRows(text);
   let found: LinkSite | null = null;
-  for (const row of rows) {
-    const read = readRow(row, columns);
+  for (const read of readRows(text)) {
     if (read === "song") return null;
     if (read === null) continue;
     found = found === null || found === read ? read : "other";

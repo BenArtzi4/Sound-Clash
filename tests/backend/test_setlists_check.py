@@ -93,6 +93,25 @@ async def test_check_never_returns_ids(client, db) -> None:
         assert set(item) == {"line", "title", "artist", "songs"}
 
 
+@pytest.mark.parametrize("separator", [",", "\t"])
+async def test_check_counts_a_quoted_multiline_record_once(client, db, separator: str) -> None:
+    await insert_song(db, title="Copper Kite", artist="Ruby Atlas", youtube_id="CopperKite1")
+    header = separator.join(("Artist", "Title", "Comment"))
+    record = separator.join(("Ruby Atlas", "Copper Kite", '"first\nsecond"'))
+
+    resp = await client.post(URL, json={"text": f"{header}\n{record}"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "lines_total": 1,
+        "ready": [{"line": record, "title": "Copper Kite", "artist": "Ruby Atlas", "songs": 1}],
+        "not_found": [],
+        "list_songs": 1,
+        "same_artist_songs": 0,
+        "pool_size": 1,
+    }
+
+
 async def test_check_links_only_is_a_400(client) -> None:
     text = "https://open.spotify.com/track/abc\nhttps://open.spotify.com/track/def"
 

@@ -17,6 +17,7 @@ the whole catalog.
 from __future__ import annotations
 
 import re
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -24,7 +25,9 @@ from types import MappingProxyType
 from typing import Literal
 
 from app.services.setlist_text import (
+    DASH_SEPARATOR,
     JUNK_WORDS,
+    MAX_CHARS,
     ListLine,
     artist_keys,
     clean_title,
@@ -489,7 +492,32 @@ def _match_song_name(index: CatalogIndex, line: ListLine, text: str) -> _Found:
 def _match(index: CatalogIndex, line: ListLine) -> _Found:
     if line.right is None:
         return _match_name(index, line)
-    return _match_pair(index, line, line.right)
+    found = _match_pair(index, line, line.right)
+    if found.result.reason != "not_in_catalog" or line.from_table:
+        return found
+
+    # shortcut: bound the total characters re-read across splits, revisit if
+    # long pasted tracks need candidates farther from the artist end.
+    line_size = len(line.left) + len(line.right) + len(" - ")
+    max_splits = max(1, 8 * MAX_CHARS // line_size)
+    separators = deque(DASH_SEPARATOR.finditer(line.right), maxlen=max_splits)
+    readings = [
+        _reading(index, line.right[sep.end() :], f"{line.left} - {line.right[: sep.start()]}")
+        for sep in separators
+    ]
+    for rule, find in _PAIR_RULES:
+        match: _Found | None = None
+        for reading in readings:
+            entries = find(index, reading)
+            if not entries:
+                continue
+            if match is None:
+                match = _found(line, entries, rule, _main_key(index, reading.artist))
+            elif {e.song.id for e in entries} != {e.song.id for e in match.entries}:
+                return _not_found(line, "several_songs_share_this_name")
+        if match is not None:
+            return match
+    return found
 
 
 def match_line(index: CatalogIndex, line: ListLine) -> LineResult:

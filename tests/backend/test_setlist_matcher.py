@@ -100,6 +100,108 @@ def test_refuses(line: str, reason: str) -> None:
     assert (result.songs, result.rule, result.reason) == ((), None, reason)
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["Blue Train - Live - The Comets", "The Comets - Blue Train - Live"],
+)
+def test_matches_dashed_title_in_both_orders(text: str) -> None:
+    index = _index([("comets", "Blue Train - Live", "The Comets", False)], {})
+
+    result = _match(text, index)
+
+    assert (_ids(result), result.rule, result.reason) == (("comets",), "same_song", None)
+    assert result.line.raw == text
+
+
+def test_normal_match_precedes_alternate_dash_boundary() -> None:
+    index = _index(
+        [
+            ("normal", "Live - The Cometz", "Blue Train", False),
+            ("alternate", "Blue Train - Live", "The Comets", False),
+        ],
+        {},
+    )
+
+    result = _match("Blue Train - Live - The Comets", index)
+
+    assert (_ids(result), result.rule) == (("normal",), "near_spelling")
+
+
+def test_alternate_boundary_can_match_a_near_spelling_of_the_artist() -> None:
+    index = _index([("comets", "Blue Train - Live", "The Comets", False)], {})
+
+    result = _match("Blue Train - Live - The Cometz", index)
+
+    assert (_ids(result), result.rule) == (("comets",), "near_spelling")
+
+
+def test_ambiguous_title_at_normal_boundary_stays_ambiguous() -> None:
+    index = _index(
+        [
+            ("a", "Blue Train", "Radio Edit", False),
+            ("b", "Blue Train", "The Comets", False),
+        ],
+        {},
+    )
+
+    result = _match("Blue Train - Live - Radio Edit", index)
+
+    assert (result.songs, result.reason) == ((), "several_songs_share_this_name")
+
+
+def test_alternate_boundaries_prefer_the_first_matching_rule() -> None:
+    index = _index(
+        [
+            ("direct", "Blue Train - Live", "The Comets - Coast", False),
+            ("alias", "Blue Train - Live - The Comets", "West Shore", False),
+        ],
+        {"coast": "west shore"},
+    )
+
+    result = _match("Blue Train - Live Recording From Dusk - The Comets - Coast", index)
+
+    assert (_ids(result), result.rule) == (("direct",), "same_song")
+
+
+def test_distinct_matches_at_alternate_boundaries_are_ambiguous() -> None:
+    index = _index(
+        [
+            ("a", "Blue Train - Live", "The Comets - Coast", False),
+            ("b", "Blue Train - Live - The Comets", "Coast", False),
+        ],
+        {},
+    )
+
+    result = _match("Blue Train - Live Recording From Dusk - The Comets - Coast", index)
+
+    assert (result.songs, result.reason) == ((), "several_songs_share_this_name")
+
+
+def test_tabular_cells_do_not_get_alternate_dash_splits() -> None:
+    index = _index([("comets", "Blue Train - Live", "The Comets", False)], {})
+    result = _match("Artist,Title\nBlue Train,Live - The Comets", index)
+    assert result.reason == "not_in_catalog"
+
+
+def test_title_first_match_can_have_multiple_dashes_in_the_artist_credit() -> None:
+    artist = "Velvet - Orchard - Collective - Under - Northern - Lights - Over - Silver - Ridge"
+    title = "Blue Train - Westbound"
+    index = _index([("song", title, artist, False)], {})
+
+    assert _ids(_match(f"{title} - {artist}", index)) == ("song",)
+
+
+def test_dash_heavy_input_stays_fast() -> None:
+    index = _index([("comets", "Blue Train - Live", "The Comets", False)], {})
+    (line,) = parse_setlist_text("Nobody - " + "x - " * 4900 + "Unknown")
+
+    start = time.perf_counter()
+    result = match_line(index, line)
+
+    assert time.perf_counter() - start < 2.0
+    assert result.reason == "not_in_catalog"
+
+
 def test_tiers() -> None:
     m = match_setlist(
         INDEX,
