@@ -926,6 +926,41 @@ async def test_create_with_artists_saves_the_pool(client, db, fake_supabase, mon
     assert game["selected_genres"] == [] and game["selected_decades"] == []
 
 
+async def test_listed_long_artist_key_can_create_a_game(client, db) -> None:
+    long_credit = (
+        "The Lavender Observatory Orchestra of the Northern Cloud Archive "
+        "Performing Live Beneath the Silver Lanterns of Bellswick"
+    )
+    assert long_credit.isascii() and len(long_credit) == 121
+    artists = (long_credit, *READY_ARTISTS[1:])
+    eligible_ids = {
+        await insert_song(db, title=f"Artist {index} Song {i}", artist=artist)
+        for index, artist in enumerate(artists)
+        for i in range(SONGS_PER_ARTIST)
+    }
+    assert len(eligible_ids) == 60
+    flagged = await insert_song(db, title="Lost recording", artist=long_credit)
+    await db.execute("UPDATE songs SET unavailable_at = now() WHERE id = $1", flagged)
+    await insert_song(db, title="Elsewhere", artist="An Unselected Orchestra")
+
+    listed = await db.fetch("SELECT artist_key, name FROM list_pickable_artists()")
+    names = [row["artist_key"] for row in listed if row["name"] in artists]
+    assert len(names) == 5
+    assert len(next(row["artist_key"] for row in listed if row["name"] == long_credit)) == 121
+    ready = await db.fetchval("SELECT ready FROM artist_pick_status($1::text[])", names)
+    assert ready is True
+
+    resp = await _create_from_artists(client, names)
+
+    assert resp.status_code == 201, f"ready={ready}, Create HTTP {resp.status_code}: {resp.text}"
+    pool = await db.fetch(
+        "SELECT song_id, tier FROM game_song_pool WHERE game_code = $1", resp.json()["game_code"]
+    )
+    assert {(row["song_id"], row["tier"]) for row in pool} == {
+        (song_id, 1) for song_id in eligible_ids
+    }
+
+
 async def test_create_answer_has_today_s_keys_only(client, db) -> None:
     song_ids = await _seed_artist_catalog(db)
     genres = await fetch_genre_ids(db, slugs=["rock"])
@@ -1133,7 +1168,7 @@ DEL_ESCAPE = chr(92) + "u007f"
 @pytest.mark.parametrize(
     "name",
     [
-        pytest.param("x" * 121, id="121-characters"),
+        pytest.param("x" * 401, id="401-characters"),
         pytest.param("", id="empty"),
         # A NUL reached PostgREST and gave a 500 (Postgres text cannot hold it).
         pytest.param(f"Zed{NUL_ESCAPE}Band", id="nul"),
@@ -1142,7 +1177,7 @@ DEL_ESCAPE = chr(92) + "u007f"
         pytest.param(f"Zed {LONE_SURROGATE}Band", id="lone-surrogate"),
     ],
 )
-async def test_a_name_over_120_characters_or_empty_is_a_400(client, db, name: str) -> None:
+async def test_invalid_artist_key_is_a_400(client, db, name: str) -> None:
     raw = ('{"artists": {"names": ["Zed Band", "' + name + '"]}}').encode("ascii")
 
     resp = await client.post("/games", content=raw, headers={"Content-Type": "application/json"})
@@ -1150,19 +1185,32 @@ async def test_a_name_over_120_characters_or_empty_is_a_400(client, db, name: st
     assert resp.status_code == 400, resp.text
     envelope = resp.json()
     assert envelope["error"] == "validation_error"
-    # The envelope echoes no input: no name of the body, no "input" key.
+    assert envelope["message"] == "invalid request body"
+    (error,) = envelope["details"]["errors"]
+    assert error["loc"] == ["body", "artists", "names", 1]
+    assert "input" not in error and "ctx" not in error
     assert "Zed" not in resp.text
-    assert all("input" not in error for error in envelope["details"]["errors"])
     await _assert_no_game(db)
 
 
-def test_200_names_of_120_characters_are_accepted_by_the_model() -> None:
-    names = [f"{i:03d}".ljust(120, "x") for i in range(200)]
+def test_a_400_character_artist_key_is_accepted_by_the_model() -> None:
+    key = "i\u0307" * 200
+    assert len(key) == 400
 
-    body = CreateGameRequest.model_validate({"artists": {"names": names}})
+    body = CreateGameRequest.model_validate({"artists": {"names": [key]}})
 
     assert body.artists is not None
-    assert body.artists.names == names
+    assert body.artists.names == [key]
+
+
+async def test_200_artist_names_are_accepted(client, db) -> None:
+    await _seed_artist_catalog(db)
+    names = [*READY_ARTISTS, *(f"Made Up Artist {i}" for i in range(195))]
+    assert len(names) == 200
+
+    resp = await _create_from_artists(client, names)
+
+    assert resp.status_code == 201, resp.text
 
 
 @pytest.mark.parametrize(
