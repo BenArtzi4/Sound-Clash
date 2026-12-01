@@ -16,23 +16,23 @@ import { SetlistPanel } from "./SetlistPanel";
 
 // Made-up names only.
 const LIST = [
-  "Moonfish - Glass Harbor",
-  "Velvet Otters",
-  "Paper Lanterns - Slow Rain",
-  "Nobody - Not A Real Song",
+  "Ruby Atlas - Copper Kite",
+  "Ruby Atlas - Copper Kite",
+  "Paper Finch",
+  "Nobody - Lost Map",
 ].join("\n");
 
 const ANSWER: SetlistCheckResponse = {
   lines_total: 4,
   ready: [
-    { line: "Moonfish - Glass Harbor", title: "Glass Harbor", artist: "Moonfish", songs: 1 },
-    { line: "Velvet Otters", title: null, artist: "Velvet Otters", songs: 3 },
-    { line: "Paper Lanterns - Slow Rain", title: "Slow Rain", artist: "Paper Lanterns", songs: 1 },
+    { line: "Ruby Atlas - Copper Kite", title: "Copper Kite", artist: "Ruby Atlas", songs: 1 },
+    { line: "Ruby Atlas - Copper Kite", title: "Copper Kite", artist: "Ruby Atlas", songs: 1 },
+    { line: "Paper Finch", title: null, artist: "Paper Finch", songs: 3 },
   ],
-  not_found: [{ line: "Nobody - Not A Real Song", reason: "not_in_catalog" }],
-  list_songs: 5,
-  same_artist_songs: 56,
-  pool_size: 61,
+  not_found: [{ line: "Nobody - Lost Map", reason: "not_in_catalog" }],
+  list_songs: 4,
+  same_artist_songs: 1,
+  pool_size: 5,
 };
 
 // The layout of Chosic's TXT download: "Artist,Artist2 - Title", CRLF after each line.
@@ -108,7 +108,7 @@ beforeEach(() => {
 });
 
 describe("SetlistPanel", () => {
-  it("counts songs while the host types", () => {
+  it("counts parsed lines while the host types", () => {
     const { onChange } = renderPanel();
     const input = screen.getByLabelText("Paste a list of songs");
     expect(input).toBe(screen.getByTestId("setlist-input"));
@@ -120,7 +120,7 @@ describe("SetlistPanel", () => {
     expect(checkButton()).toBeDisabled();
 
     typeList("Moonfish - Glass Harbor");
-    expect(screen.getByTestId("setlist-found")).toHaveTextContent(/^Found 1 song$/);
+    expect(screen.getByTestId("setlist-found")).toHaveTextContent(/^Read 1 line$/);
     expect(onChange).toHaveBeenLastCalledWith({
       text: "Moonfish - Glass Harbor",
       check: null,
@@ -129,10 +129,10 @@ describe("SetlistPanel", () => {
     expect(checkButton()).toBeEnabled();
 
     typeList("Moonfish - Glass Harbor\n\n# side B\nVelvet Otters - Neon Tide");
-    expect(screen.getByTestId("setlist-found")).toHaveTextContent(/^Found 2 songs$/);
+    expect(screen.getByTestId("setlist-found")).toHaveTextContent(/^Read 2 lines$/);
 
     typeList(CHOSIC_TXT);
-    expect(screen.getByTestId("setlist-found")).toHaveTextContent(/^Found 3 songs$/);
+    expect(screen.getByTestId("setlist-found")).toHaveTextContent(/^Read 3 lines$/);
 
     typeList("  \n# only a note\n");
     expect(screen.queryByTestId("setlist-found")).not.toBeInTheDocument();
@@ -141,7 +141,7 @@ describe("SetlistPanel", () => {
     expect(checkSetlist).not.toHaveBeenCalled();
   });
 
-  it("checks the list and shows the counts", async () => {
+  it("shows distinct songs when duplicates and artist-only lines change the count", async () => {
     const answer = deferred<SetlistCheckResponse>();
     vi.mocked(checkSetlist).mockReturnValueOnce(answer.promise);
     const { onChange } = renderPanel({ text: LIST });
@@ -163,14 +163,16 @@ describe("SetlistPanel", () => {
     expect(checkButton()).toHaveTextContent(/^Check my list$/);
 
     expect(within(result).getByText("Your list: 4 lines")).toBeInTheDocument();
-    expect(within(result).getByText("3 ready to play")).toBeInTheDocument();
-    expect(within(result).getByText("1 cannot play")).toBeInTheDocument();
+    expect(within(result).getByText("4 distinct songs matched from your list")).toBeInTheDocument();
+    expect(within(result).queryByText("3 ready to play")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("setlist-found")).not.toBeInTheDocument();
+    expect(within(result).getByText("1 unmatched line")).toBeInTheDocument();
     expect(within(result).getByRole("button", { name: "Show" })).toBeInTheDocument();
     expect(
-      within(result).getByText("+ 56 more by the same artists, played after your list"),
+      within(result).getByText("+ 1 extra song by the same artists, played after your list"),
     ).toBeInTheDocument();
-    const pool = within(result).getByText("61 songs in this game");
-    expect(pool).toHaveAttribute("data-tone", "ok");
+    const pool = within(result).getByText("Only 5 songs in this game, enough for 5 rounds.");
+    expect(pool).toHaveAttribute("data-tone", "small");
     expect(checkSetlist).toHaveBeenCalledTimes(1);
   });
 
@@ -178,15 +180,16 @@ describe("SetlistPanel", () => {
     const check: SetlistCheckResponse = {
       ...ANSWER,
       ready: ANSWER.ready.slice(0, 2),
+      list_songs: 1,
+      pool_size: 2,
       not_found: [
-        { line: "Nobody - Not A Real Song", reason: "not_in_catalog" },
+        { line: "Nobody - Lost Map", reason: "not_in_catalog" },
         { line: "Glass Harbor", reason: "several_songs_share_this_name" },
       ],
     };
-    renderPanel({ text: LIST, check });
+    renderPanel({ text: LIST.replace("Paper Finch", "Glass Harbor"), check });
     const result = screen.getByTestId("setlist-result");
-    expect(within(result).getByText("2 ready to play")).toBeInTheDocument();
-    expect(within(result).getByText("2 cannot play")).toBeInTheDocument();
+    expect(within(result).getByText("2 unmatched lines")).toBeInTheDocument();
     expect(screen.queryByTestId("setlist-missing")).not.toBeInTheDocument();
 
     const show = within(result).getByRole("button", { name: "Show" });
@@ -197,7 +200,7 @@ describe("SetlistPanel", () => {
 
     const items = within(screen.getByTestId("setlist-missing")).getAllByRole("listitem");
     expect(items).toHaveLength(2);
-    expect(within(items[0]!).getByText("Nobody - Not A Real Song")).toBeInTheDocument();
+    expect(within(items[0]!).getByText("Nobody - Lost Map")).toBeInTheDocument();
     expect(within(items[0]!).getByText("Not in the game yet")).toBeInTheDocument();
     expect(within(items[1]!).getByText("Glass Harbor")).toBeInTheDocument();
     expect(
@@ -210,7 +213,7 @@ describe("SetlistPanel", () => {
 
   it("hides the counts that are 0 and warns about a small game", () => {
     renderPanel({
-      text: "Moonfish - Glass Harbor",
+      text: "Ruby Atlas - Copper Kite",
       check: {
         lines_total: 1,
         ready: [ANSWER.ready[0]!],
@@ -222,9 +225,9 @@ describe("SetlistPanel", () => {
     });
     const result = screen.getByTestId("setlist-result");
     expect(within(result).getByText("Your list: 1 line")).toBeInTheDocument();
-    expect(within(result).getByText("1 ready to play")).toBeInTheDocument();
-    expect(within(result).queryByText(/cannot play/)).not.toBeInTheDocument();
-    expect(within(result).queryByText(/more by the same artists/)).not.toBeInTheDocument();
+    expect(within(result).getByText("1 distinct song matched from your list")).toBeInTheDocument();
+    expect(within(result).queryByText(/unmatched line/)).not.toBeInTheDocument();
+    expect(within(result).queryByText(/extra songs? by the same artists/)).not.toBeInTheDocument();
     expect(
       within(result).getByText("Only 1 song in this game, enough for 1 round."),
     ).toHaveAttribute("data-tone", "small");
@@ -232,19 +235,19 @@ describe("SetlistPanel", () => {
 
   it("says when no song of the list can play", () => {
     renderPanel({
-      text: "Nobody - Not A Real Song",
+      text: "Nobody - Lost Map",
       check: {
         lines_total: 1,
         ready: [],
-        not_found: [{ line: "Nobody - Not A Real Song", reason: "not_in_catalog" }],
+        not_found: [{ line: "Nobody - Lost Map", reason: "not_in_catalog" }],
         list_songs: 0,
         same_artist_songs: 0,
         pool_size: 0,
       },
     });
     const result = screen.getByTestId("setlist-result");
-    expect(within(result).getByText("0 ready to play")).toBeInTheDocument();
-    expect(within(result).getByText("1 cannot play")).toBeInTheDocument();
+    expect(within(result).getByText("0 distinct songs matched from your list")).toBeInTheDocument();
+    expect(within(result).getByText("1 unmatched line")).toBeInTheDocument();
     expect(within(result).getByText("None of the songs in your list can play.")).toHaveAttribute(
       "data-tone",
       "empty",
@@ -263,7 +266,7 @@ describe("SetlistPanel", () => {
       checking: false,
     });
     expect(screen.queryByTestId("setlist-result")).not.toBeInTheDocument();
-    // The edited text can be checked.
+    expect(screen.getByTestId("setlist-found")).toHaveTextContent(/^Read 5 lines$/);
     expect(checkButton()).toBeEnabled();
   });
 
@@ -301,7 +304,7 @@ describe("SetlistPanel", () => {
     fireEvent.click(checkButton());
     expect(vi.mocked(checkSetlist).mock.calls).toEqual([[LIST], [LIST]]);
 
-    await act(async () => second.resolve({ ...ANSWER, pool_size: 23 }));
+    await act(async () => second.resolve({ ...ANSWER, same_artist_songs: 19, pool_size: 23 }));
     expect(screen.getByTestId("setlist-result")).toHaveTextContent("23 songs in this game");
     await act(async () => first.resolve(ANSWER));
     expect(screen.getByTestId("setlist-result")).toHaveTextContent("23 songs in this game");

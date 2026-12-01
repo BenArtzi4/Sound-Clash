@@ -72,9 +72,9 @@ export function SetlistPanel({ value, onEdit, onCheck, focusInput }: Props) {
           autoComplete="off"
           data-testid="setlist-input"
         />
-        {songLines > 0 ? (
+        {songLines > 0 && value.check === null ? (
           <p className={styles.found} data-testid="setlist-found">
-            Found {count(songLines, "song", "songs")}
+            Read {count(songLines, "line", "lines")}
           </p>
         ) : null}
         <button
@@ -118,12 +118,14 @@ function SetlistResult({ check }: { check: SetlistCheckResponse }) {
       <ul className={styles.counts}>
         <li className={styles.count}>
           <CheckIcon className={styles.readyIcon} />
-          <span>{check.ready.length.toLocaleString("en-US")} ready to play</span>
+          <span>
+            {count(check.list_songs, "distinct song", "distinct songs")} matched from your list
+          </span>
         </li>
         {cannotPlay > 0 ? (
           <li className={styles.count}>
             <CloseIcon className={styles.cannotIcon} />
-            <span>{cannotPlay.toLocaleString("en-US")} cannot play</span>
+            <span>{count(cannotPlay, "unmatched line", "unmatched lines")}</span>
             <button
               type="button"
               className={styles.show}
@@ -148,8 +150,8 @@ function SetlistResult({ check }: { check: SetlistCheckResponse }) {
       ) : null}
       {check.same_artist_songs > 0 ? (
         <p className={styles.more}>
-          + {check.same_artist_songs.toLocaleString("en-US")} more by the same artists, played after
-          your list
+          + {count(check.same_artist_songs, "extra song", "extra songs")} by the same artists,
+          played after your list
         </p>
       ) : null}
       <p className={`${styles.pool} ${TONE_CLASS[pool.tone] ?? ""}`} data-tone={pool.tone}>
