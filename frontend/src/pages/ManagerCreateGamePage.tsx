@@ -178,16 +178,25 @@ export function ManagerCreateGamePage() {
 
   // Arriving from Home, the genres are usually cached already: draw them on
   // the first frame rather than behind a frame of placeholder tiles.
-  const [genres, setGenres] = useState<Genre[]>(() => getCachedGenres() ?? []);
+  // Undefined is pending, null is retryable, and an empty array is a result.
+  const [loadedGenres, setGenres] = useState<Genre[] | null | undefined>(
+    () => getCachedGenres() ?? undefined,
+  );
+  const genres = loadedGenres ?? [];
+  const onGenres = tab?.id === "genres";
+  const [genresOpened, setGenresOpened] = useState(onGenres);
+  if (onGenres && !genresOpened) setGenresOpened(true);
+  const genresFailed = loadedGenres === null;
+  const [genresTry, setGenresTry] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectedDecades, setSelectedDecades] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
-  const [genresLoading, setGenresLoading] = useState(() => genres.length === 0);
   // The catalog grouped by decade and genre set (migration 052), for the live
-  // empty-mix and small-mix warnings (the bar shows no song count). null while
-  // loading or if it could not load: then the page warns of nothing and
-  // blocks nothing, as before the counts.
-  const [songPool, setSongPool] = useState<SongPoolCell[] | null>(null);
+  // empty-mix and small-mix warnings (the bar shows no song count). Missing
+  // counts leave the mix playable.
+  const [songPool, setSongPool] = useState<SongPoolCell[] | null>();
+  const poolFailed = songPool === null;
+  const [poolTry, setPoolTry] = useState(0);
   // My own list: the pasted text and its check, kept while another tab is open.
   const { value: setlist, edit: editSetlist, check: runSetlistCheck } = useSetlistCheck();
   // Pick artists: the ticked keys (the newest last), kept while another tab is
@@ -317,24 +326,23 @@ export function ManagerCreateGamePage() {
   }, [artistsOpened, artistsTry]);
 
   useEffect(() => {
+    if (!genresOpened) return;
     let cancelled = false;
     void (async () => {
       try {
         const list = await listGenres();
         if (!cancelled) setGenres(list);
-      } catch (err) {
-        if (cancelled) return;
-        toast(err instanceof Error ? err.message : "Failed to load genres", { variant: "error" });
-      } finally {
-        if (!cancelled) setGenresLoading(false);
+      } catch {
+        if (!cancelled) setGenres(null);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [toast]);
+  }, [genresOpened, genresTry]);
 
   useEffect(() => {
+    if (!genresOpened) return;
     let cancelled = false;
     void loadSongPool().then((cells) => {
       if (!cancelled) setSongPool(cells);
@@ -342,7 +350,7 @@ export function ManagerCreateGamePage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [genresOpened, poolTry]);
 
   // No decade picked means any year, so "Any year" is on by default and comes
   // back on when the last decade is turned off.
@@ -507,10 +515,21 @@ export function ManagerCreateGamePage() {
 
   if (!tab) return <Navigate to={`/manager/create${search}`} replace />;
 
+  function retryGenres() {
+    if (genresFailed) {
+      setGenres(undefined);
+      setGenresTry((n) => n + 1);
+    }
+    if (poolFailed) {
+      setSongPool(undefined);
+      setPoolTry((n) => n + 1);
+    }
+  }
+
   const rowOverflows = more.start || more.end;
   const genresContent = (
     <>
-      {!genresLoading && genres.length > 0 && (
+      {genres.length > 0 && (
         <div className={styles.presets}>
           <div className={styles.presetsHead}>
             <span className={styles.presetsLabel}>Quick start</span>
@@ -581,30 +600,42 @@ export function ManagerCreateGamePage() {
         <span className={styles.label}>
           Genres <span className="muted">({selected.size} selected)</span>
         </span>
-        {genresLoading ? (
+        {(genresFailed || poolFailed) && (
+          <div className={`${styles.field} ${styles.loadFailed}`} role="alert">
+            <p className="muted">
+              {genresFailed ? "Could not load the genres." : "Could not load song counts."}
+            </p>
+            <button type="button" className="btn" onClick={retryGenres}>
+              Try again
+            </button>
+          </div>
+        )}
+        {loadedGenres === undefined ? (
           <div className={styles.genres}>
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} height={44} />
             ))}
           </div>
         ) : (
-          <div className={styles.genres}>
-            {genres.map((g) => {
-              const isSel = selected.has(g.id);
-              return (
-                <label
-                  key={g.id}
-                  className={`${styles.genre} ${isSel ? styles.genreSelected : ""}`}
-                >
-                  <input type="checkbox" checked={isSel} onChange={() => toggleGenre(g.id)} />
-                  <span className={styles.genreCheck} aria-hidden="true">
-                    <CheckIcon />
-                  </span>
-                  {g.name}
-                </label>
-              );
-            })}
-          </div>
+          loadedGenres && (
+            <div className={styles.genres}>
+              {genres.map((g) => {
+                const isSel = selected.has(g.id);
+                return (
+                  <label
+                    key={g.id}
+                    className={`${styles.genre} ${isSel ? styles.genreSelected : ""}`}
+                  >
+                    <input type="checkbox" checked={isSel} onChange={() => toggleGenre(g.id)} />
+                    <span className={styles.genreCheck} aria-hidden="true">
+                      <CheckIcon />
+                    </span>
+                    {g.name}
+                  </label>
+                );
+              })}
+            </div>
+          )
         )}
       </div>
 
