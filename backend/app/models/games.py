@@ -93,10 +93,12 @@ def _refuse_control_characters(value: str) -> str:
 
 # An artist's key as list_pickable_artists gives it (migration 062). It is
 # passed to the database as given: the database lowercases and trims it,
-# ignores a repeat and a name it does not know.
+# ignores a repeat and a name it does not know. Catalog credits allow 200
+# characters, and en-US ICU lowercasing can double their length (U+0130 becomes
+# U+0069 U+0307).
 ArtistName = Annotated[
     str,
-    StringConstraints(min_length=1, max_length=120),
+    StringConstraints(min_length=1, max_length=400),
     AfterValidator(_refuse_control_characters),
 ]
 
