@@ -172,6 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-12-01: My own list recognizes title-first tracks with dashes in the title and counts each quoted multiline CSV or TSV song once. (3664aa1)
 - 2026-12-01: My own list shows lines read before checking and then shows distinct songs matched from the list, extra songs by the same artists, and unmatched lines. (93fc796)
 - 2026-11-30: My own list reflects catalog edits and song availability changes on the next check handled by the same server worker. (3f1353b)
 - 2026-11-30: My own list keeps only parsed song details in new missing-song requests, as described on the privacy page. (4b40e7e)
