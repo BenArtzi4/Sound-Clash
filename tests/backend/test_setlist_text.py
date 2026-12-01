@@ -259,6 +259,36 @@ def test_parse_line_cap_counts_song_lines_only() -> None:
     assert len(parse_setlist_text(text)) == MAX_LINES
 
 
+def test_multiline_records_count_toward_song_limit_once() -> None:
+    header = "Artist,Title,Comment\n"
+    row = 'Ruby Atlas,Copper Kite,"first\nsecond"\n'
+    assert len(parse_setlist_text(header + row * MAX_LINES)) == MAX_LINES
+    with pytest.raises(SetlistError, match="at most 300 songs"):
+        parse_setlist_text(header + row * (MAX_LINES + 1))
+
+
+def test_multiline_tsv_keeps_quoted_cells_and_resumes_at_the_next_record() -> None:
+    text = (
+        'Artist\tComment\tTitle\r\n'
+        '# exported\t"ignore this comment\r\n'
+        'Ruby Atlas\t"first ""quoted"" line\r\n\r\n# second line"\t"Copper\r\nKite"\r\n'
+        'The Comets\t\tBlue Train - Live'
+    )
+    assert _pairs(text) == [("Ruby Atlas", "Copper Kite"), ("The Comets", "Blue Train - Live")]
+
+
+@pytest.mark.parametrize("separator", [",", "\t"])
+def test_multiline_metadata_header_is_one_record(separator: str) -> None:
+    header = separator.join(('"First\ncomment"', "Artist", "Title"))
+    text = header + "\n" + separator.join(("notes", "Ruby Atlas", "Copper Kite"))
+    assert _pairs(text) == [("Ruby Atlas", "Copper Kite")]
+
+
+def test_unrecognized_header_keeps_physical_text_lines() -> None:
+    text = 'Artist,Album,Comment\nRuby Atlas,Copper Kite,"first\nsecond"'
+    assert len(parse_setlist_text(text)) == 3
+
+
 def test_parse_checks_length_before_anything_else() -> None:
     with pytest.raises(SetlistError) as e:
         parse_setlist_text("# " + "x" * (MAX_CHARS - 1))

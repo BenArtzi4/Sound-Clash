@@ -24,8 +24,9 @@ from __future__ import annotations
 import csv
 import re
 import unicodedata
-from collections.abc import Set
+from collections.abc import Iterator, Set
 from dataclasses import dataclass
+from itertools import chain
 
 from app.db.errors import SetlistError
 
@@ -92,7 +93,7 @@ _JUNK_IN = re.compile(
 )
 # A hyphen, en dash or em dash with spaces around it: separates a list line,
 # and the parts of a title.
-_DASH = re.compile(r"\s+[-\u2013\u2014]\s+")
+DASH_SEPARATOR = re.compile(r"\s+[-\u2013\u2014]\s+")
 
 
 def _drop_note(bracket: re.Match[str]) -> str:
@@ -118,7 +119,7 @@ def clean_title(s: str) -> str:
             break
         s = cleaned
     s = _SPACES.sub(" ", s)
-    parts = _DASH.split(s)
+    parts = DASH_SEPARATOR.split(s)
     kept = [parts[0]] + [p for p in parts[1:] if not _JUNK_IN.search(p)]
     return " ".join(" - ".join(kept).strip(" -\u2013\u2014").split())
 
@@ -221,6 +222,7 @@ class ListLine:
     left: str  # text before the first separator, or the whole line
     right: str | None  # text after it; None when the line has no separator
     from_incomplete_row: bool = False  # free-text fallback under a CSV or TSV header
+    from_table: bool = False  # a row whose columns supplied the names
 
 
 # Leading numbering: at most 3 digits and ".", ")" or " - " ("50 Cent" and
@@ -248,29 +250,59 @@ _NOT_A_NAME = re.compile(r"\b(?:uri|url|id)s?\b")
 _Columns = tuple[str, int, int]  # delimiter, artist column, title column
 
 
-def _csv_columns(header: str) -> _Columns | None:
-    """Where the artist and the title are, when the first line is a header."""
-    delimiter = "\t" if "\t" in header else ","
-    cells = [c.strip().lower() for c in next(csv.reader([header], delimiter=delimiter), [])]
-    title = next((i for i, c in enumerate(cells) if c in _TITLE_COLUMNS), None)
-    artist = next(
-        (i for i, c in enumerate(cells) if c.startswith("artist") and not _NOT_A_NAME.search(c)),
-        None,
-    )
-    if title is None or artist is None:
-        return None
-    return delimiter, artist, title
+def _csv_record(first: str, remaining: Iterator[str], delimiter: str) -> tuple[list[str], int]:
+    reader = csv.reader((row + "\n" for row in chain((first,), remaining)), delimiter=delimiter)
+    cells = next(reader)
+    return cells, reader.line_num
 
 
-def _row_names(row: str, columns: _Columns | None) -> tuple[str, str] | None:
-    """(artist, title) of a CSV or TSV row; None when the row has no such cells."""
-    if columns is None:
-        return None
+def _csv_header(rows: list[str], start: int) -> tuple[_Columns | None, int]:
+    """Return the named columns and the start of the data when a header is recognized."""
+    if start == len(rows):
+        return None, start
+    header = rows[start]
+    delimiters = ("\t", ",") if "\t" in header else (",", "\t")
+    tail = rows[start + 1 :]
+    for delimiter in delimiters:
+        record, size = _csv_record(header, iter(tail), delimiter)
+        cells = [c.strip().lower() for c in record]
+        title = next((i for i, c in enumerate(cells) if c in _TITLE_COLUMNS), None)
+        artist = next(
+            (
+                i
+                for i, c in enumerate(cells)
+                if c.startswith("artist") and not _NOT_A_NAME.search(c)
+            ),
+            None,
+        )
+        if title is not None and artist is not None:
+            return (delimiter, artist, title), start + size
+        # A quoted first cell can hide the delimiter on a later physical line.
+        if size == 1:
+            break
+    return None, start
+
+
+def _is_data_row(row: str) -> bool:
+    return bool(row.strip()) and not _COMMENT.match(row.lstrip())
+
+
+def _table_rows(rows: list[str], columns: _Columns) -> Iterator[tuple[str, tuple[str, str] | None]]:
+    """Read records and keep their source text, skipping comments between records."""
     delimiter, artist_col, title_col = columns
-    cells = next(csv.reader([row], delimiter=delimiter), [])
-    if len(cells) <= max(artist_col, title_col):
-        return None
-    return " ".join(cells[artist_col].split()), " ".join(cells[title_col].split())
+    remaining = iter(rows)
+    offset = 0
+    for first in remaining:
+        start = offset
+        offset += 1
+        if not _is_data_row(first):
+            continue
+        cells, size = _csv_record(first, remaining, delimiter)
+        offset = start + size
+        names = None
+        if len(cells) > max(artist_col, title_col):
+            names = " ".join(cells[artist_col].split()), " ".join(cells[title_col].split())
+        yield "\n".join(rows[start:offset]), names
 
 
 def _has_alnum(s: str) -> bool:
@@ -281,7 +313,7 @@ def _cells_line(raw: str, artist: str, title: str) -> ListLine | None:
     names = [name for name in (artist, title) if _has_alnum(name)]
     if not names:
         return None
-    return ListLine(raw, names[0], names[1] if len(names) == 2 else None)
+    return ListLine(raw, names[0], names[1] if len(names) == 2 else None, from_table=True)
 
 
 def _text_line(raw: str, body: str, *, from_incomplete_row: bool) -> ListLine | None:
@@ -291,7 +323,7 @@ def _text_line(raw: str, body: str, *, from_incomplete_row: bool) -> ListLine | 
     body = _DURATION.sub("", " ".join(body.split()))
     if not _has_alnum(body):
         return None
-    sep = _DASH.search(body)
+    sep = DASH_SEPARATOR.search(body)
     if sep is None:
         return ListLine(raw, body, None, from_incomplete_row)
     return ListLine(raw, body[: sep.start()], body[sep.end() :], from_incomplete_row)
@@ -305,7 +337,8 @@ def parse_setlist_text(text: str) -> list[ListLine]:
     ``spotify:`` URI) or have no letter or digit. Removes numbering, bullets
     and a trailing duration from a line; the rest of the line is kept. A
     first line that is a CSV or TSV header (a title column and an artist
-    column) turns every row into artist and title; it is a header even when
+    column) turns each record, including quoted multiline fields, into artist
+    and title; it is a header even when
     it starts with ``#`` (a track-number column), and a header below comment
     lines counts too. Raises ``SetlistError``: ``setlist_too_long`` (over
     ``MAX_CHARS`` characters, counted before anything is removed, or over
@@ -314,27 +347,28 @@ def parse_setlist_text(text: str) -> list[ListLine]:
     """
     if len(text) > MAX_CHARS:
         raise SetlistError("setlist_too_long", _TOO_LONG)
-    rows = [row for row in text.translate(_INVISIBLE).splitlines() if row.strip()]
+    rows = text.translate(_INVISIBLE).splitlines()
     # The header is looked for before comments are dropped: a table copied
     # from a playlist page heads its track-number column "#", so its header
     # ("#", a tab, "Song", ...) starts the way a comment does. Otherwise the
     # header is the first line left once comments are dropped.
-    columns = _csv_columns(rows[0]) if rows else None
-    if columns is not None:
-        rows = rows[1:]
-    rows = [row for row in rows if not _COMMENT.match(row.lstrip())]
-    if columns is None and rows:
-        columns = _csv_columns(rows[0])
-        if columns is not None:
-            rows = rows[1:]
+    first = next((i for i, row in enumerate(rows) if row.strip()), len(rows))
+    columns, data_start = _csv_header(rows, first)
+    if columns is None and first < len(rows) and not _is_data_row(rows[first]):
+        first = next((i for i, row in enumerate(rows) if _is_data_row(row)), len(rows))
+        columns, data_start = _csv_header(rows, first)
+    records = (
+        _table_rows(rows[data_start:], columns)
+        if columns is not None
+        else ((row, None) for row in rows if _is_data_row(row))
+    )
 
     lines: list[ListLine] = []
     links = 0
-    for row in rows:
+    for row, names in records:
         raw = row.strip()
         # A CSV or TSV row is read by its cells: an export row can start with
         # a spotify: URI and have no space in any cell.
-        names = _row_names(row, columns)
         if names is not None:
             line = _cells_line(raw, *names)
         else:

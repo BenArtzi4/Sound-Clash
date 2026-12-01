@@ -24,6 +24,7 @@ from types import MappingProxyType
 from typing import Literal
 
 from app.services.setlist_text import (
+    DASH_SEPARATOR,
     JUNK_WORDS,
     ListLine,
     artist_keys,
@@ -53,6 +54,7 @@ NEAR_TITLE_RATIO = 0.88  # rule 5, title spelling
 MIN_NEAR_LENGTH = 4  # rule 5: shorter names are compared only for equality
 MAX_NEAR_TITLE_GAP = 6  # rule 5: titles whose lengths differ more are not alike
 SOUNDTRACK_MIN_WORDS = 2  # rule 4: a one-word title needs the film's name in the line
+MAX_ALTERNATE_ARTIST_CHARS = 200  # the catalog's SongArtist limit
 
 
 @dataclass(frozen=True)
@@ -489,7 +491,30 @@ def _match_song_name(index: CatalogIndex, line: ListLine, text: str) -> _Found:
 def _match(index: CatalogIndex, line: ListLine) -> _Found:
     if line.right is None:
         return _match_name(index, line)
-    return _match_pair(index, line, line.right)
+    found = _match_pair(index, line, line.right)
+    if found.result.reason != "not_in_catalog" or line.from_table:
+        return found
+
+    # shortcut: skip artist sides longer than a catalog credit to bound work,
+    # revisit if real pasted lists use longer collaborator credits.
+    start = max(0, len(line.right) - MAX_ALTERNATE_ARTIST_CHARS - len(" - "))
+    readings = [
+        _reading(index, line.right[sep.end() :], f"{line.left} - {line.right[: sep.start()]}")
+        for sep in DASH_SEPARATOR.finditer(line.right, start)
+    ]
+    for rule, find in _PAIR_RULES:
+        match: _Found | None = None
+        for reading in readings:
+            entries = find(index, reading)
+            if not entries:
+                continue
+            if match is None:
+                match = _found(line, entries, rule, _main_key(index, reading.artist))
+            elif {e.song.id for e in entries} != {e.song.id for e in match.entries}:
+                return _not_found(line, "several_songs_share_this_name")
+        if match is not None:
+            return match
+    return found
 
 
 def match_line(index: CatalogIndex, line: ListLine) -> LineResult:

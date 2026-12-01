@@ -71,6 +71,38 @@ describe("countSongLines", () => {
     expect(countSongLines("Title,Artist,Plays\n,,12\nSong A,Queen,3")).toBe(1);
   });
 
+  it.each([",", "\t"])("counts one quoted multiline record with separator %j", (separator) => {
+    const header = ["Artist", "Title", "Comment"].join(separator);
+    const row = ["Ruby Atlas", "Copper Kite", '"first\nsecond"'].join(separator);
+    expect(countSongLines(`${header}\n${row}`)).toBe(1);
+  });
+
+  it("reads later TSV cells and records after escaped quotes and CRLF", () => {
+    const text = [
+      "Artist\tComment\tTitle",
+      '# exported,\t"ignore this comment',
+      'Ruby Atlas\t"first ""quoted"" line',
+      "",
+      '# second line"\t"Copper',
+      'Kite"',
+      "The Comets\t\tBlue Train - Live",
+    ].join("\r\n");
+    expect(countSongLines(text)).toBe(2);
+  });
+
+  it("keeps physical lines when the paste has no recognized header", () => {
+    expect(countSongLines('Artist,Album,Comment\nRuby Atlas,Copper Kite,"first\nsecond"')).toBe(3);
+  });
+
+  it.each([",", "\t"])(
+    "recognizes a header that starts with multiline metadata and uses %j",
+    (separator) => {
+      const header = ['"First\ncomment"', "Artist", "Title"].join(separator);
+      const row = ["notes", "Ruby Atlas", "Copper Kite"].join(separator);
+      expect(countSongLines(`${header}\n${row}`)).toBe(1);
+    },
+  );
+
   it("finds a header that starts with '#' or sits below comments", () => {
     // "#" + tab would be a comment; as a header, the row "2" with empty
     // title and artist cells is not a song.
