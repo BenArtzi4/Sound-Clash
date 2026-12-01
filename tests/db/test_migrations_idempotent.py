@@ -75,3 +75,32 @@ async def test_reapplying_keeps_the_catalog_closed_to_anon(
     assert await db.fetchval(
         "SELECT has_table_privilege('anon', 'public.genres', 'SELECT')"
     ) is True
+
+
+@pytest.mark.asyncio
+async def test_rejected_songs_starts_empty_and_survives_replay(db: asyncpg.Connection) -> None:
+    # The session fixture applied migrations once. Replay before the first rejection.
+    migrations = [p.read_text(encoding="utf-8") for p in sorted(MIGRATIONS_DIR.glob("*.sql"))]
+    for sql in migrations:
+        await db.execute(sql)
+    assert await db.fetchval("SELECT count(*) FROM rejected_songs") == 0
+
+    artist, title = "Fixture Artist", "Fixture Rejection"
+    assert not await db.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM songs WHERE artist = $1 AND title = $2)", artist, title
+    )
+    rejected_at = await db.fetchval(
+        "INSERT INTO rejected_songs (artist, title) VALUES ($1, $2) RETURNING rejected_at",
+        artist,
+        title,
+    )
+    try:
+        assert rejected_at is not None
+        for sql in migrations:
+            await db.execute(sql)
+        rows = await db.fetch("SELECT artist, title, rejected_at FROM rejected_songs")
+        assert [tuple(row) for row in rows] == [(artist, title, rejected_at)]
+    finally:
+        await db.execute(
+            "DELETE FROM rejected_songs WHERE artist = $1 AND title = $2", artist, title
+        )

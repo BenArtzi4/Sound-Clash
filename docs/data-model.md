@@ -1,6 +1,6 @@
 # Sound Clash: Data Model
 
-The schema for Postgres on Supabase. Seventeen tables in three groups: a **durable song catalog** (`songs`, `genres`, `song_genres`, plus the custom setlist support tables `artist_aliases` and `song_demand`, mig 061, and the Pick artists table `artist_whole_names`, mig 062), **ephemeral per-game state** (`active_games`, `game_secrets`, `game_teams`, `team_secrets`, `game_rounds`, `game_round_attempts`, and the custom setlist pool `game_setlists` / `game_song_pool`, mig 060) that cascade-deletes ~4h after game creation, and a **durable game-history archive** (`game_history`, `game_history_teams`, `game_history_songs`, mig 033) snapshotted at game end and never pruned.
+The schema for Postgres on Supabase. Eighteen tables in three groups: a **durable song catalog** (`songs`, `genres`, `song_genres`, plus the custom setlist support tables `artist_aliases` and `song_demand`, mig 061, the Pick artists table `artist_whole_names`, mig 062, and the curation table `rejected_songs`, mig 063), **ephemeral per-game state** (`active_games`, `game_secrets`, `game_teams`, `team_secrets`, `game_rounds`, `game_round_attempts`, and the custom setlist pool `game_setlists` / `game_song_pool`, mig 060) that cascade-deletes ~4h after game creation, and a **durable game-history archive** (`game_history`, `game_history_teams`, `game_history_songs`, mig 033) snapshotted at game end and never pruned.
 
 For PL/pgSQL function bodies that mutate this schema, see **`rpc-functions.md`**.
 For RLS policies and access matrix, see **`security-rls.md`**.
@@ -27,9 +27,10 @@ active_games (PK: game_code) ◄────────────────
 artist_aliases (PK: alias): artist_key is a value in songs.artist_keys (no FK; mig 061)
 song_demand (PK: line_key): standalone (mig 061)
 artist_whole_names (PK: name): a whole songs.artist credit, cleaned (no FK; mig 062)
+rejected_songs (PK: artist, title): standalone (mig 063)
 ```
 
-**Durable** (never auto-deleted): `songs`, `genres`, `song_genres`, the operator-only `artist_aliases` / `song_demand` (mig 061) and `artist_whole_names` (mig 062). Only `genres` is anon-readable; the browser gets songs through game-scoped RPCs (mig 053, 054).
+**Durable** (never auto-deleted): `songs`, `genres`, `song_genres`, the operator-only `artist_aliases` / `song_demand` (mig 061), `artist_whole_names` (mig 062), and `rejected_songs` (mig 063). Only `genres` is anon-readable; the browser gets songs through game-scoped RPCs (mig 053, 054).
 **Ephemeral** (deleted 4h after `started_at`): `active_games`, `game_teams`, `game_rounds`, and the tables that cascade from them (`game_secrets`, `team_secrets`, `game_round_attempts`, `game_setlists`, `game_song_pool`). Pruned by pg_cron.
 **Durable game history** (never pruned; mig 033): `game_history`, `game_history_teams`, `game_history_songs` — an end-of-game snapshot written by `archive_game()` so a finished game survives the 4h sweep. Operator-only (no `anon` read). Indefinite retention (incl. team names) is a **consciously accepted** tradeoff — the strings are pseudonyms and the archive is operator-only; see `security-rls.md` §4 (T5.4).
 
@@ -102,6 +103,14 @@ CREATE TABLE artist_whole_names (
   name       text PRIMARY KEY
              CHECK (name = lower(btrim(name)) AND name <> ''),  -- the whole credit, cleaned
   created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Explicit catalog curation rejections (migration 063). Operator-only.
+CREATE TABLE rejected_songs (
+  artist      text NOT NULL,
+  title       text NOT NULL,
+  rejected_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (artist, title)
 );
 
 -- ====== Ephemeral: live game state ======
@@ -453,9 +462,13 @@ Durable (no foreign key, so the 4-hour sweep never reaches it) and operator-only
 
 See `rpc-functions.md` §3m-§3q.
 
+### `rejected_songs`
+
+Migration 063 starts this durable, operator-only table empty. Each row stores an explicit curation rejection by artist and title, with the time it was recorded. The exact artist/title pair is the primary key. The table is independent of games, catalog songs, and demand entries. See the [curation workflow](../tools/song-curation/README.md#recording-and-finding-rejections) for recording and looking up a rejection.
+
 ## 5. Row-Level Security (summary)
 
-Two principals: `anon` (browser) and `service_role` (FastAPI). All tables have RLS enabled; `anon` gets SELECT-only on `genres` and the live-game tables; mutations are exclusively via service_role or via the six browser-callable writes (`buzz_in`, `award_attempt`, `award_manager_bonus`, `release_buzz_lock`, `select_next_song`, `extend_game` — each a `SECURITY DEFINER` function that validates the game code or the `manager_token` in-body; see `security-rls.md` for the grant matrix). The browser reads song metadata only through the read-only, game-scoped `game_setlist` / `round_song` RPCs (mig 053; a song only for a game that played it, from the archive once the game is swept), the create page's counts through `song_pool_counts`, and the Pick artists tab's names and ready sign through `list_pickable_artists` / `artist_pick_status` (mig 062; names and a coarse level, never a song or a count); migration 054 dropped anon's policies on `songs` / `song_genres` and revoked its `SELECT` (and `authenticated`'s), so a direct read is "permission denied". `genres` stays readable. The exceptions are the song catalog (`songs`, `song_genres`, mig 054), the durable history tables (`game_history*`, mig 033), the secret tables (`game_secrets`, mig 034; `team_secrets`, mig 046), the per-buzz analytics log (`game_round_attempts`, mig 037), the custom setlist pool (`game_setlists`, `game_song_pool`, mig 060), the custom setlist support tables (`artist_aliases`, `song_demand`, mig 061), and the Pick artists whole names (`artist_whole_names`, mig 062): each has RLS on with **no `anon` policy at all**, so they are operator-only (read via the service role / Supabase SQL editor).
+Two principals: `anon` (browser) and `service_role` (FastAPI). All tables have RLS enabled; `anon` gets SELECT-only on `genres` and the live-game tables; mutations are exclusively via service_role or via the six browser-callable writes (`buzz_in`, `award_attempt`, `award_manager_bonus`, `release_buzz_lock`, `select_next_song`, `extend_game` — each a `SECURITY DEFINER` function that validates the game code or the `manager_token` in-body; see `security-rls.md` for the grant matrix). The browser reads song metadata only through the read-only, game-scoped `game_setlist` / `round_song` RPCs (mig 053; a song only for a game that played it, from the archive once the game is swept), the create page's counts through `song_pool_counts`, and the Pick artists tab's names and ready sign through `list_pickable_artists` / `artist_pick_status` (mig 062; names and a coarse level, never a song or a count); migration 054 dropped anon's policies on `songs` / `song_genres` and revoked its `SELECT` (and `authenticated`'s), so a direct read is "permission denied". `genres` stays readable. The exceptions are the song catalog (`songs`, `song_genres`, mig 054), the durable history tables (`game_history*`, mig 033), the secret tables (`game_secrets`, mig 034; `team_secrets`, mig 046), the per-buzz analytics log (`game_round_attempts`, mig 037), the custom setlist pool (`game_setlists`, `game_song_pool`, mig 060), the custom setlist support tables (`artist_aliases`, `song_demand`, mig 061), the Pick artists whole names (`artist_whole_names`, mig 062), and catalog curation rejections (`rejected_songs`, mig 063) — each has RLS on with **no `anon` policy at all**, so they are operator-only (read via the service role / Supabase SQL editor).
 
 Full policy DDL and threat model: see **`security-rls.md`**.
 
@@ -541,7 +554,8 @@ db/migrations/
 │   … 055–059: award_manager_bonus, weighted genre balance, guarded round advance, buzz-lock broadcast, scoring bound to the buzz
 ├── 060_game_song_pool.sql      -- custom setlists: game_setlists + game_song_pool, pick_next_pool_song, save_game_setlist, game_pool_summary, and the custom-game branch in select_next_song / peek_next_song
 ├── 061_setlist_support_tables.sql -- custom setlists: durable artist_aliases (empty; rows are private) + song_demand, and record_song_demand
-└── 062_pick_artists.sql        -- Pick artists: durable artist_whole_names (empty; rows are private), artist_game_rule, pickable_credits, list_pickable_artists, artist_pick_status, save_game_artists
+├── 062_pick_artists.sql        -- Pick artists: durable artist_whole_names (empty; rows are private), artist_game_rule, pickable_credits, list_pickable_artists, artist_pick_status, save_game_artists
+└── 063_rejected_songs.sql      -- durable, initially empty curation rejections
 ```
 
 All migrations are written to be idempotent: `CREATE TABLE IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`, `DROP POLICY IF EXISTS … ; CREATE POLICY …`. Re-running them is safe.

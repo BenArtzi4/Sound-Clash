@@ -58,6 +58,30 @@ research (web search)  ──>  candidates_in.csv  ──>  verify.py  ──>  
 | `batches/<date>/decisions.json` | no | the review's decisions (written by `review_server.py`) |
 | `batches/<date>/approved-songs-*.csv` | no | exported approvals |
 
+## Recording and finding rejections
+
+After migration 063 is applied, use the Supabase SQL Editor to record a song
+you explicitly reject during catalog curation. Enter the artist and title as
+separate values. The table accepts songs outside the catalog and demand queue.
+
+```sql
+INSERT INTO public.rejected_songs (artist, title)
+VALUES ('Example Artist', 'Example Track')
+ON CONFLICT (artist, title) DO NOTHING;
+```
+
+Use the same spelling and casing to look up the rejection and when it was recorded.
+
+```sql
+SELECT artist, title, rejected_at
+FROM public.rejected_songs
+WHERE artist = 'Example Artist' AND title = 'Example Track';
+```
+
+The review workbench saves its own decisions in the batch file. Use the SQL
+step to record new explicit rejections in the durable table. The weekly
+catalog backup currently excludes this table.
+
 ## The review page
 
 ```bash

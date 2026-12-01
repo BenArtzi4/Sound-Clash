@@ -184,7 +184,7 @@ async def test_support_tables_are_locked_down(db: asyncpg.Connection) -> None:
     Realtime publication, and no foreign key (durable, outside the sweep).
     service_role keeps its base privileges: the backend reads artist_aliases
     through PostgREST."""
-    for table in ("artist_aliases", "song_demand"):
+    for table in ("artist_aliases", "song_demand", "rejected_songs"):
         assert await db.fetchval(
             "SELECT relrowsecurity FROM pg_class WHERE oid = $1::regclass", f"public.{table}"
         ) is True
