@@ -127,6 +127,14 @@ def test_normal_match_precedes_alternate_dash_boundary() -> None:
     assert (_ids(result), result.rule) == (("normal",), "near_spelling")
 
 
+def test_alternate_boundary_can_match_a_near_spelling_of_the_artist() -> None:
+    index = _index([("comets", "Blue Train - Live", "The Comets", False)], {})
+
+    result = _match("Blue Train - Live - The Cometz", index)
+
+    assert (_ids(result), result.rule) == (("comets",), "near_spelling")
+
+
 def test_ambiguous_title_at_normal_boundary_stays_ambiguous() -> None:
     index = _index(
         [

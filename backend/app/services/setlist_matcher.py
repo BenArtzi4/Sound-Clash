@@ -17,6 +17,7 @@ the whole catalog.
 from __future__ import annotations
 
 import re
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -26,6 +27,7 @@ from typing import Literal
 from app.services.setlist_text import (
     DASH_SEPARATOR,
     JUNK_WORDS,
+    MAX_CHARS,
     ListLine,
     artist_keys,
     clean_title,
@@ -54,7 +56,6 @@ NEAR_TITLE_RATIO = 0.88  # rule 5, title spelling
 MIN_NEAR_LENGTH = 4  # rule 5: shorter names are compared only for equality
 MAX_NEAR_TITLE_GAP = 6  # rule 5: titles whose lengths differ more are not alike
 SOUNDTRACK_MIN_WORDS = 2  # rule 4: a one-word title needs the film's name in the line
-MAX_ALTERNATE_ARTIST_CHARS = 200  # the catalog's SongArtist limit
 
 
 @dataclass(frozen=True)
@@ -495,12 +496,14 @@ def _match(index: CatalogIndex, line: ListLine) -> _Found:
     if found.result.reason != "not_in_catalog" or line.from_table:
         return found
 
-    # shortcut: skip artist sides longer than a catalog credit to bound work,
-    # revisit if real pasted lists use longer collaborator credits.
-    start = max(0, len(line.right) - MAX_ALTERNATE_ARTIST_CHARS - len(" - "))
+    # shortcut: bound the total characters re-read across splits, revisit if
+    # long pasted tracks need candidates farther from the artist end.
+    line_size = len(line.left) + len(line.right) + len(" - ")
+    max_splits = max(1, 8 * MAX_CHARS // line_size)
+    separators = deque(DASH_SEPARATOR.finditer(line.right), maxlen=max_splits)
     readings = [
         _reading(index, line.right[sep.end() :], f"{line.left} - {line.right[: sep.start()]}")
-        for sep in DASH_SEPARATOR.finditer(line.right, start)
+        for sep in separators
     ]
     for rule, find in _PAIR_RULES:
         match: _Found | None = None
