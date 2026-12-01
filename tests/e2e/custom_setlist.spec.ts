@@ -11,14 +11,6 @@
 // CI retry finds the same row, the one whose id the backend's catalog cache
 // already holds.
 //
-// The backend keeps the catalog for the matcher for 10 minutes
-// (backend/app/services/setlist_catalog.py) and an admin song write does not
-// reset it. Playwright starts a fresh backend, so a normal run is fine. But a
-// backend reused on port 8000 that loaded the catalog in the last 10 minutes,
-// also during an earlier run of this spec (passing or failing), may not hold
-// this run's "E2E Extra Song" row: restart that backend before you run this
-// spec.
-//
 // Rounds are advanced with the fixture's advanceRound, which waits for the
 // round number that Realtime brings (committed state), not for a button flag.
 // A list round can be the soundtrack Star Wars: the console then shows the
@@ -123,12 +115,13 @@ test("a game from a pasted list plays the list first, then the same artist", asy
   const input = page.getByTestId("setlist-input");
   await expect(input).toBeVisible({ timeout: 15_000 });
   await input.fill(PASTED_LIST);
+  await expect(page.getByTestId("setlist-found")).toHaveText("Read 4 lines");
   await page.getByTestId("setlist-check").click();
 
   const result = page.getByTestId("setlist-result");
-  await expect(result).toContainText("3 ready to play", { timeout: 15_000 });
-  await expect(result).toContainText("1 cannot play");
-  await expect(result).toContainText("+ 1 more by the same artists, played after your list");
+  await expect(result).toContainText("3 distinct songs matched from your list", { timeout: 15_000 });
+  await expect(result).toContainText("1 unmatched line");
+  await expect(result).toContainText("+ 1 extra song by the same artists, played after your list");
 
   // 2. Create the game; the console opens with the host's token stored.
   const create = page.getByRole("button", { name: "Create game", exact: true });
