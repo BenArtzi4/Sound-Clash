@@ -33,8 +33,12 @@ test("expired game is swept; all clients surface the 'gone' banner", async ({ br
     openDisplay(browser, code),
   ]);
 
-  // Display should already show the team before we expire the game.
+  // Display can hydrate the team before the already-open manager learns about
+  // the join. Confirm both live boards have the team before deleting its row.
   await expect(display.page.getByText("Ephemeral")).toBeVisible({ timeout: 10_000 });
+  await expect(
+    manager.page.getByTestId("invite-teams-line").getByText("Ephemeral", { exact: true }),
+  ).toBeVisible();
 
   // Backdate expires_at and run the cleanup that pg_cron normally fires
   // hourly. The function returns the number of rows it deleted.
