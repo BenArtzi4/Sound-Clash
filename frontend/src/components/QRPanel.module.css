@@ -13,6 +13,8 @@
      picks a smaller one on phones, where the board shares the frame). */
   width: var(--qr-frame-size, 132px);
   height: var(--qr-frame-size, 132px);
+  max-width: var(--qr-frame-max-size, none);
+  max-height: var(--qr-frame-max-size, none);
   border-radius: var(--radius-sm);
   /* Scanners want dark-on-light: the QR sits on a bone inset (01 §5). */
   background: var(--bone);

@@ -172,6 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-12-03: The live Display keeps the join panel in view when resized to a short landscape screen. (79d05d9)
 - 2026-12-01: Host setup loads genres and song counts when Genres opens, and lets hosts retry there if either fails. (c52d83c)
 - 2026-12-01: Hosts can create a Pick artists game when their ready selection includes a long artist name. (0c78675)
 - 2026-12-01: My own list recognizes title-first tracks with dashes in the title and counts each quoted multiline CSV or TSV song once. (3664aa1)
