@@ -1204,3 +1204,10 @@
     font-size: var(--text-body);
   }
 }
+
+/* Match the short live QR size as soon as the viewport changes. */
+@media (orientation: landscape) and (max-height: 419px) {
+  .shell[data-phase="playing"] .joinFooter {
+    --qr-frame-max-size: 64px;
+  }
+}

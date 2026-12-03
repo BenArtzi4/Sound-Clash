@@ -227,6 +227,31 @@ for (const { code, teams } of CASES) {
   });
 }
 
+for (const { w, h } of [
+  { w: 568, h: 320 },
+  { w: 740, h: 300 },
+]) {
+  test(`live Display fits at ${w}x${h} before React handles resize`, async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    // CSS has the new viewport before the React resize listener runs.
+    await page.addInitScript(() => {
+      window.addEventListener("resize", (event) => event.stopImmediatePropagation(), true);
+    });
+    await injectGame("FITROT", 4);
+    await page.goto("/display/FITROT");
+    await expect(page.locator("[data-team-id]")).toHaveCount(4);
+    await expect(page.getByRole("timer")).toBeVisible();
+    await expect(page.locator("main footer svg")).toBeVisible();
+
+    await page.setViewportSize({ width: w, height: h });
+
+    const fit = await measureFit(page);
+    expect.soft(fit.frameOverflow).toBe(false);
+    expect.soft(fit.clipped).toEqual([]);
+    await expect(page.locator("main footer > div")).toBeInViewport({ ratio: 1 });
+  });
+}
+
 // The waiting screen gives the join panel half the frame and grows the QR to
 // fill it (2026-10-27), so the room can scan it from across the room. Guard
 // that the big QR and its text stay inside the frame, that the teams who have
