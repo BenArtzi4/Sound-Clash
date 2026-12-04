@@ -100,6 +100,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
   const {
     currentSong,
     advancingRound,
+    verdictPending,
     scoreFeedback,
     busy,
     endConfirmOpen,
@@ -281,7 +282,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     pendingArtist === game.buzz_attempt_id;
   const wrongActionDisabled = !canJudge || pendingWrong === game.buzz_attempt_id;
   const continueDisabled = !canJudge || pendingContinue === game.buzz_attempt_id;
-  const nextRoundDisabled = !player.ready;
+  const nextRoundDisabled = !player.ready || verdictPending;
   // Bonus is independent of buzz state — it stays actionable as long as the
   // page isn't mid-request. (It must NOT be wrapped in an aria-disabled
   // group, or screen readers + Playwright's toBeEnabled() treat it as

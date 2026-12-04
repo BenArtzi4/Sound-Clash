@@ -80,3 +80,104 @@ test("a delayed verdict cannot award points to the next team", async ({
     await displayContext.close();
   }
 });
+
+const verdictRpc = "**/rest/v1/rpc/award_attempt";
+
+for (const failArtist of [false, true]) {
+  test(
+    failArtist
+      ? "a failed artist verdict leaves the host in the round and able to retry"
+      : "Next round waits for the artist verdict to commit",
+    async ({ browser }) => {
+      const { page, gameCode } = await openManagerAndCreateGame(browser, {
+        genreName: "Rock",
+        preparePage: stubYouTube,
+      });
+      const alpha = await joinAsTeam(browser, gameCode, "Alpha");
+      const teamScore = alpha.page.getByTestId("standing-score");
+      const next = page.getByTestId("start-round");
+      const artist = page.getByTestId("score-artist");
+      let nextRequests = 0;
+      await advanceRound(page);
+      await buzzAndExpectWinner(alpha);
+      page.on("request", (request) => {
+        if (
+          request.method() === "POST" &&
+          request.url().endsWith("/rpc/select_next_song")
+        ) {
+          nextRequests += 1;
+        }
+      });
+
+      await page.getByTestId("score-title").click();
+      await expect(teamScore).toHaveText("10 pts");
+
+      const held = Promise.withResolvers<void>();
+      const intercepted = Promise.withResolvers<void>();
+      await page.route(verdictRpc, async (route) => {
+        intercepted.resolve();
+        await held.promise;
+        if (failArtist) {
+          await route.fulfill({
+            status: 503,
+            json: { code: "PGRST000", message: "Could not reach the database" },
+          });
+        } else {
+          await route.continue();
+        }
+      });
+
+      try {
+        await artist.click();
+        await intercepted.promise;
+        await expect(page.getByTestId("host-score")).toHaveText(
+          "Alpha · 10 pts · +5 pending",
+        );
+        // Send a real pointer click even when the button is disabled.
+        await next.click({ force: true });
+        await expect(next).toBeDisabled({ timeout: 2_000 });
+        await expect(teamScore).toHaveText("10 pts");
+        expect(nextRequests).toBe(0);
+
+        const settling = page.waitForResponse(verdictRpc);
+        held.resolve();
+        const response = await settling;
+        expect(response.status()).toBe(failArtist ? 503 : 200);
+        await expect(next).toBeEnabled();
+        await expect(page.getByText(/^Round 1$/)).toBeVisible();
+        expect(nextRequests).toBe(0);
+
+        let committed = response;
+        if (failArtist) {
+          await expect(page.getByText("Could not reach the database")).toBeVisible();
+          await expect(page.getByTestId("host-score")).toHaveText("Alpha · 10 pts");
+          await expect(teamScore).toHaveText("10 pts");
+          await expect(artist).toBeEnabled();
+          await page.unroute(verdictRpc);
+          [committed] = await Promise.all([
+            page.waitForResponse(verdictRpc),
+            artist.click(),
+          ]);
+        }
+        expect(committed.ok()).toBe(true);
+        const [award] = await committed.json();
+        expect(award.team_id).toEqual(expect.any(String));
+        expect(award).toMatchObject({
+          points_delta: 5,
+          team_total_score: 15,
+          title_claimed_by: award.team_id,
+          artist_claimed_by: award.team_id,
+        });
+        await expect(teamScore).toHaveText("15 pts");
+        await expect(page.getByText(/^Round 1$/)).toBeVisible();
+        expect(nextRequests).toBe(0);
+
+        await advanceRound(page);
+        await expect(teamScore).toHaveText("15 pts");
+        expect(nextRequests).toBe(1);
+      } finally {
+        held.resolve();
+      }
+    },
+  );
+}

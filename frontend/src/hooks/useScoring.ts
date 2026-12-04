@@ -39,6 +39,7 @@ interface ScoreReceipt {
 export interface Scoring {
   currentSong: Song | null;
   advancingRound: boolean;
+  verdictPending: boolean;
   scoreFeedback: { name: string; total: number; pending: string | null } | null;
   busy: boolean;
   endConfirmOpen: boolean;
@@ -86,6 +87,7 @@ export function useScoring(
   const [advancingFromRound, setAdvancingFromRound] = useState<number | null>(null);
   const requestedPlayback = useRef<{ roundNumber: number; songId: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [verdictPending, setVerdictPending] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
   const [bonusOpen, setBonusOpen] = useState(false);
   const bonusInFlight = useRef(false);
@@ -168,6 +170,7 @@ export function useScoring(
   const wrongInFlightRef = useRef<number | null>(null);
   const continueInFlightRef = useRef<number | null>(null);
   const nextRoundInFlightRef = useRef<number | null>(null);
+  const verdictsInFlightRef = useRef(0);
   const lastCommittedRoundRef = useRef(0);
   const extendInFlightRef = useRef(false);
 
@@ -347,12 +350,17 @@ export function useScoring(
     const teamId = state?.game.buzzed_team_id;
     if (!managerToken || !teamId) return;
     const finish = beginScore(teamId, expected);
+    verdictsInFlightRef.current += 1;
+    setVerdictPending(true);
     try {
       const result = await awardAttemptDirect(gameCode, managerToken, roundId, buzzAttempt, flags);
       finish(result.team_id === teamId ? result.team_total_score : null);
     } catch (err) {
       finish(null);
       throw err;
+    } finally {
+      verdictsInFlightRef.current -= 1;
+      setVerdictPending(verdictsInFlightRef.current > 0);
     }
   }
 
@@ -524,7 +532,15 @@ export function useScoring(
   }
 
   async function handleNextRound() {
-    if (nextRoundInFlightRef.current !== null || !managerToken || !state) return;
+    // The round must stay open until every already-sent verdict settles.
+    if (
+      verdictsInFlightRef.current > 0 ||
+      nextRoundInFlightRef.current !== null ||
+      !managerToken ||
+      !state
+    ) {
+      return;
+    }
     const expectedRound = Math.max(state.game.round_number, lastCommittedRoundRef.current);
     nextRoundInFlightRef.current = expectedRound;
     setAdvancingFromRound(expectedRound);
@@ -716,6 +732,7 @@ export function useScoring(
   return {
     currentSong,
     advancingRound,
+    verdictPending,
     scoreFeedback,
     busy,
     endConfirmOpen,
