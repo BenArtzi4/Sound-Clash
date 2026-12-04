@@ -2041,11 +2041,17 @@ describe("ManagerConsolePage", () => {
     await act(async () => {
       await fireSubscribed();
     });
+    act(() => {
+      onReadyHandler?.();
+    });
+    const next = screen.getByTestId("start-round");
+    expect(next).toBeEnabled();
     fireEvent.click(screen.getByTestId("score-title"));
     const receipt = screen.getByTestId("host-score");
     expect(receipt).toHaveTextContent("Alice · -3 pts · +10 pending");
     fireEvent.click(screen.getByTestId("score-artist"));
     expect(receipt).toHaveTextContent("Alice · -3 pts · +15 pending");
+    expect(next).toBeDisabled();
     const song = {
       round_id: "r1",
       team_id: "t1",
@@ -2057,9 +2063,11 @@ describe("ManagerConsolePage", () => {
     await act(async () => {
       finishArtist({ ...song, points_awarded: 5, team_total_score: 12, artist_claimed_by: "t1" });
     });
+    expect(next).toBeDisabled();
     await act(async () => {
       finishSong(song);
     });
+    expect(next).toBeEnabled();
     expect(receipt).toHaveTextContent(/^Alice · -3 pts$/);
     act(() => {
       fireTeam(makePayload<Team>("game_teams", "UPDATE", { new: { ...team, score: 7 } }));
