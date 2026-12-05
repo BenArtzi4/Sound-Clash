@@ -15,11 +15,15 @@ import { joinAsTeam } from "./fixtures/team-context";
 test("a team resumes from its own browser, and a taken name is refused on another device", async ({
   browser,
 }) => {
-  const { gameCode } = await openManagerAndCreateGame(browser, { genreName: "Rock" });
+  const { gameCode } = await openManagerAndCreateGame(browser, {
+    genreName: "Rock",
+    waitForPlayer: false,
+  });
 
   // Path A: same browser, hard refresh — the localStorage identity rehydrates
   // and the player stays on gameplay (never bounced back to /join).
-  const team = await joinAsTeam(browser, gameCode, "Warriors");
+  const teamName = "חבורת הלילה Club";
+  const team = await joinAsTeam(browser, gameCode, teamName);
   await team.page.reload();
   await expect(team.page).toHaveURL(new RegExp(`/team/${gameCode}$`));
   await expect(team.page.getByTestId("buzz")).toBeVisible({ timeout: 15_000 });
@@ -28,20 +32,55 @@ test("a team resumes from its own browser, and a taken name is refused on anothe
   // name (different case). The server refuses the taken name, and the stored
   // identity takes the player straight back to their team.
   await team.page.goto(`/join/${gameCode}`);
-  await team.page.locator("#team-name").fill("warriors");
+  await team.page.locator("#team-name").fill(`  ${teamName.toUpperCase()}  `);
   await team.page.getByRole("button", { name: /join game/i }).click();
   await expect(team.page).toHaveURL(new RegExp(`/team/${gameCode}$`));
   await expect(team.page.getByTestId("buzz")).toBeVisible({ timeout: 15_000 });
 
   // Path C: a different device with no stored identity types the same name.
   // It is told the name is taken and stays on the join form.
-  const otherContext = await browser.newContext();
+  const otherContext = await browser.newContext({
+    viewport: { width: 375, height: 548 },
+    isMobile: true,
+    hasTouch: true,
+  });
   const other = await otherContext.newPage();
+  const { promise: releaseJoin, resolve } = Promise.withResolvers<void>();
+  await other.route(
+    `**/games/${gameCode}/teams`,
+    async (route) => {
+      await releaseJoin;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await other.goto(`/join/${gameCode}`);
-  await other.locator("#team-name").fill("Warriors");
-  await other.getByRole("button", { name: /join game/i }).click();
-  await expect(other.getByText(/already taken/i)).toBeVisible({ timeout: 15_000 });
+  const name = other.getByRole("textbox", { name: "Team name" });
+  const submit = other.getByRole("button", { name: "Join game" });
+  await name.fill(teamName);
+  await name.press("Enter");
+  try {
+    await expect(
+      other.getByRole("button", { name: "Joining…" }),
+    ).toBeDisabled();
+  } finally {
+    resolve();
+  }
+  const alert = other.getByRole("alert");
+  await expect(alert).toContainText("already taken");
+  await expect(other.locator("form")).toHaveAccessibleDescription(
+    /already taken/i,
+  );
   await expect(other).toHaveURL(new RegExp(`/join/${gameCode}$`));
+  await expect(name).toHaveValue(teamName);
+  await expect(name).toBeFocused();
+  await expect(other.getByRole("textbox", { name: "Game code" })).toHaveValue(
+    gameCode,
+  );
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await name.fill("הקבוצה החדשה 2026");
+  await submit.tap();
+  await expect(other.getByTestId("buzz")).toContainText("WAITING");
   await otherContext.close();
 });
 
@@ -72,4 +111,33 @@ test("host reconnects a team to a new device via the rescue link", async ({ brow
   await expect(rescued.getByText("Warriors")).toBeVisible();
 
   await rescuedContext.close();
+});
+
+test("a failed rescue link leaves manual Join in view on a short phone", async ({
+  browser,
+}) => {
+  const { gameCode } = await openManagerAndCreateGame(browser, {
+    genreName: "Rock",
+    waitForPlayer: false,
+  });
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 548 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  await page.goto(`/join/${gameCode}#rt=00000000-0000-4000-8000-000000000000`);
+  await expect(page.getByRole("alert")).toContainText(
+    "That rejoin link didn't work.",
+  );
+  await expect(page).toHaveURL(new RegExp(`/join/${gameCode}$`));
+  await expect(page.getByRole("textbox", { name: "Game code" })).toHaveValue(
+    gameCode,
+  );
+  const submit = page.getByRole("button", { name: "Join game" });
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  await page.getByRole("textbox", { name: "Team name" }).fill("Manual retry");
+  await submit.tap();
+  await expect(page.getByTestId("buzz")).toContainText("WAITING");
+  await context.close();
 });
