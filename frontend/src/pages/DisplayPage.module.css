@@ -1205,7 +1205,13 @@
   }
 }
 
-/* Match the short live QR size as soon as the viewport changes. */
+/* Match the compact live QR before the resize handler updates its size. */
+@media (max-width: 768px) and (orientation: portrait) and (max-height: 699px) {
+  .shell[data-phase="playing"] .joinFooter {
+    --qr-frame-max-size: 76px;
+  }
+}
+
 @media (orientation: landscape) and (max-height: 419px) {
   .shell[data-phase="playing"] .joinFooter {
     --qr-frame-max-size: 64px;

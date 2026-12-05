@@ -53,9 +53,11 @@ async function getJson<T>(path: string): Promise<T> {
 
 // Inject a "playing, a team just buzzed" game with `n` teams and distinct
 // descending scores. Idempotent per code (delete-cascade then re-create).
-async function injectGame(code: string, n: number): Promise<void> {
+async function injectGame(code: string, n: number, revealed = false): Promise<void> {
   await rest("DELETE", `active_games?game_code=eq.${code}`); // cascades teams/rounds
-  const songs = await getJson<Array<{ id: string }>>("songs?select=id&limit=1");
+  const songs = await getJson<Array<{ id: string }>>(
+    revealed ? "songs?select=id&title=eq.E2E%20Test%20Song%201" : "songs?select=id&limit=1",
+  );
   const songId = songs[0]?.id;
   if (!songId) throw new Error("no song in catalog to attach to the injected round");
 
@@ -70,7 +72,10 @@ async function injectGame(code: string, n: number): Promise<void> {
     "game_teams",
     Array.from({ length: n }, (_, i) => ({
       game_code: code,
-      name: `Team ${String(i + 1).padStart(2, "0")}`,
+      name:
+        revealed && i === 0
+          ? "חבורת הלילה של תל אביב 2026"
+          : `Team ${String(i + 1).padStart(2, "0")}`,
       score: 170 - i * 7,
     })),
   );
@@ -83,6 +88,12 @@ async function injectGame(code: string, n: number): Promise<void> {
   const top = await getJson<Array<{ id: string }>>(
     `game_teams?game_code=eq.${code}&select=id,score&order=score.desc&limit=1`,
   );
+  if (revealed) {
+    await rest("PATCH", `game_rounds?id=eq.${rounds[0]!.id}`, {
+      title_claimed_by: top[0]!.id,
+      artist_claimed_by: top[0]!.id,
+    });
+  }
   await rest("PATCH", `active_games?game_code=eq.${code}`, {
     current_round_id: rounds[0]!.id,
     buzzed_team_id: top[0]!.id,
@@ -227,9 +238,10 @@ for (const { code, teams } of CASES) {
   });
 }
 
-for (const { w, h } of [
-  { w: 568, h: 320 },
-  { w: 740, h: 300 },
+for (const { w, h, teams, revealed } of [
+  { w: 568, h: 320, teams: 4, revealed: false },
+  { w: 740, h: 300, teams: 4, revealed: false },
+  { w: 375, h: 548, teams: 10, revealed: true },
 ]) {
   test(`live Display fits at ${w}x${h} before React handles resize`, async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
@@ -237,17 +249,28 @@ for (const { w, h } of [
     await page.addInitScript(() => {
       window.addEventListener("resize", (event) => event.stopImmediatePropagation(), true);
     });
-    await injectGame("FITROT", 4);
+    await injectGame("FITROT", teams, revealed);
     await page.goto("/display/FITROT");
-    await expect(page.locator("[data-team-id]")).toHaveCount(4);
+    await expect(page.locator("[data-team-id]")).toHaveCount(Math.min(teams, CAP));
     await expect(page.getByRole("timer")).toBeVisible();
     await expect(page.locator("main footer svg")).toBeVisible();
+    if (revealed) {
+      await expect(page.getByTestId("display-reveal-title")).toHaveAttribute("data-revealed", "true");
+      await expect(page.getByTestId("display-reveal-artist")).toHaveAttribute("data-revealed", "true");
+    }
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
     await page.setViewportSize({ width: w, height: h });
 
     const fit = await measureFit(page);
     expect.soft(fit.frameOverflow).toBe(false);
     expect.soft(fit.clipped).toEqual([]);
+    if (revealed) {
+      expect.soft(fit.total).toBe(CAP);
+      expect.soft(fit.squeezed).toEqual([]);
+      expect.soft(fit.emptyScores).toEqual([]);
+      expect.soft(fit.pageScrolls).toBe(false);
+    }
     await expect(page.locator("main footer > div")).toBeInViewport({ ratio: 1 });
   });
 }
