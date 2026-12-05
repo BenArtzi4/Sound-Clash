@@ -172,7 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
-- 2026-12-05: The Join form announces errors and keeps Join game within reach on short screens after a rejected join or reconnect link. (#489)
+- 2026-12-05: The Join form announces errors and keeps Join game within reach on short screens after a rejected join or reconnect link. (#494)
 
 - 2026-12-04: Next Round waits for pending verdicts so a fast tap cannot skip a score the host just awarded. (#485)
 - 2026-12-03: The live Display keeps the join panel in view when resized to a short landscape screen. (79d05d9)
