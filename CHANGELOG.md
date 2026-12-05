@@ -172,7 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
-- 2026-12-05: Keyboard focus stays visible above the host setup actions on short screens, and Enter on a genre or decade cannot start a game. (#492)
+- 2026-12-05: Keyboard focus stays visible above the host setup actions on short screens, and Enter on a genre or decade cannot start a game. (#493)
 
 - 2026-12-04: Next Round waits for pending verdicts so a fast tap cannot skip a score the host just awarded. (#485)
 - 2026-12-03: The live Display keeps the join panel in view when resized to a short landscape screen. (79d05d9)
