@@ -209,3 +209,78 @@ test("a reload on /manager/create/list opens My own list", async ({ page }) => {
   await expect(page.getByTestId("setlist-input")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("button", { name: "Everything", exact: true })).toHaveCount(0);
 });
+
+
+test("only Create game submits a valid Genres selection", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route("**/rest/v1/genres?*", (route) =>
+    route.fulfill({ json: [{ id: "rock", name: "Rock", slug: "rock" }] }),
+  );
+  await page.route("**/rest/v1/rpc/song_pool_counts", (route) =>
+    route.fulfill({ json: [{ decade: 1980, genre_ids: ["rock"], song_count: 60 }] }),
+  );
+  let submissions = 0;
+  await page.route("**/games", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    submissions++;
+    await route.fulfill({ status: 503, json: { message: "Browser fixture" } });
+  });
+  await page.goto("/manager/create");
+  const rock = page.getByRole("checkbox", { name: "Rock", exact: true });
+  const decade = page.getByRole("checkbox", { name: "80s", exact: true });
+  const create = page.getByRole("button", { name: "Create game" });
+  for (const target of [rock, decade]) {
+    await target.focus();
+    await page.keyboard.press("Space");
+    await expect(target).toBeChecked();
+    await expect(create).toBeEnabled();
+    await page.keyboard.press("Enter");
+    await expect(create).toBeEnabled();
+    expect(submissions).toBe(0);
+  }
+  await create.focus();
+  const response = page.waitForResponse(
+    (res) => res.request().method() === "POST" && res.url().endsWith("/games"),
+  );
+  await page.keyboard.press("Enter");
+  await response;
+  expect(submissions).toBe(1);
+});
+
+test("Tab keeps genre and decade focus rings above the short-phone action bar", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 548 });
+  await openHostPage(page);
+  const actions = page
+    .getByRole("button", { name: "Create game" })
+    .locator("..");
+  const status = page.getByTestId("mix-count");
+
+  for (const multiline of [false, true]) {
+    if (multiline) {
+      // Exercise a taller bar independently of the current catalog's status copy.
+      await status.evaluate((node) => {
+        node.style.whiteSpace = "pre-line";
+        node.textContent =
+          "First line of setup status\nSecond line of setup status";
+      });
+    }
+    await page.getByRole("tab", { name: "Genres" }).focus();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const seen = new Set<string>();
+    for (let i = 0; i < 45 && !seen.has("80s"); i++) {
+      await page.keyboard.press("Tab");
+      const focused = page.locator("input[type=checkbox]:focus");
+      if (!(await focused.count())) continue;
+      const label = focused.locator("..");
+      const name = (await label.innerText()).trim();
+      seen.add(name);
+      const box = (await label.boundingBox())!;
+      const footer = (await actions.boundingBox())!;
+      expect(box.y, name).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height + 2, name).toBeLessThanOrEqual(footer.y + 1);
+    }
+    expect(seen.has("Rock") && seen.has("80s")).toBe(true);
+  }
+});

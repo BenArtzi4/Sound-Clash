@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type FocusEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -226,6 +227,7 @@ export function ManagerCreateGamePage() {
   const pick = useArtistPickStatus(artistsOpened ? chosen : null);
 
   const pendingCreate = useRef<symbol | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
   const setup = { source: shown.id, setlist, chosen, selected, selectedDecades, testRun };
   const latestSetup = useRef(setup);
   useLayoutEffect(() => {
@@ -677,12 +679,24 @@ export function ManagerCreateGamePage() {
     </>
   );
 
-  // Chromium and Firefox submit a form on Enter in a checkbox or a radio, so
-  // on Pick artists a stray Enter on a tile or a language chip would create
-  // the game once Create is on: only Create game creates it. Enter on a
-  // button (Show more, a chosen artist) still presses it.
+  // Chromium and Firefox implicitly submit the form on Enter in an input.
+  // Buttons still handle their own Enter activation.
   function stopEnterInInput(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Enter" && e.target instanceof HTMLInputElement) e.preventDefault();
+  }
+
+  function revealPanelFocus(e: FocusEvent<HTMLDivElement>) {
+    const actions = actionsRef.current;
+    if (
+      !actions ||
+      !e.target.matches(":focus-visible") ||
+      window.getComputedStyle(actions).position !== "sticky"
+    )
+      return;
+    // The sticky bar's height changes when the setup status wraps.
+    const covered =
+      e.target.getBoundingClientRect().bottom + 4 - actions.getBoundingClientRect().top;
+    if (covered > 0) window.scrollBy({ top: covered, behavior: "instant" });
   }
 
   function retryArtists() {
@@ -738,7 +752,8 @@ export function ManagerCreateGamePage() {
           data-testid="music-source-panel"
           data-first={shown.dir ? undefined : ""}
           data-dir={shown.dir}
-          onKeyDown={onArtists ? stopEnterInInput : undefined}
+          onKeyDown={!onList ? stopEnterInInput : undefined}
+          onFocus={revealPanelFocus}
         >
           {onList ? (
             <Suspense fallback={<Skeleton height={320} />}>
@@ -756,7 +771,7 @@ export function ManagerCreateGamePage() {
           )}
         </div>
 
-        <div className={styles.actions}>
+        <div ref={actionsRef} className={styles.actions}>
           <Link
             to="/"
             className="btn btn-ghost"
