@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EndScreen } from "../components/EndScreen";
@@ -81,6 +81,19 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
       forgetFinishedGame(gameCode, finishedStart);
     }
   }, [gameCode, finishedStart, liveStart, status]);
+  const gameStatus = state?.game.status;
+  const sawLiveConsole = useRef(false);
+  const finalHeading = useRef<ComponentRef<"h1">>(null);
+  useLayoutEffect(() => {
+    if (!managerToken || !gameStatus || status === "connecting" || status === "gone") return;
+    if (gameStatus !== "ended") {
+      sawLiveConsole.current = true;
+    } else if (sawLiveConsole.current) {
+      sawLiveConsole.current = false;
+      window.scrollTo(0, 0);
+      finalHeading.current?.focus({ preventScroll: true });
+    }
+  }, [gameStatus, managerToken, status]);
   const player = usePlayerReady();
   // Host-only "reconnect a team" rescue modal (issue #183).
   const [rescueOpen, setRescueOpen] = useState(false);
@@ -235,7 +248,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     const boardTeams = Array.from(board.teams.values());
     return (
       <main className={styles.shell}>
-        <EndScreen teams={boardTeams} gameCode={gameCode} />
+        <EndScreen teams={boardTeams} gameCode={gameCode} headingRef={finalHeading} />
         <div className={styles.endActions}>
           <Setlist game={board.game} rounds={board.rounds} teams={boardTeams} />
           <Link to="/" className="btn btn-primary">
@@ -355,6 +368,24 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     </p>
   ) : null;
 
+  const isPlaying = game.status === "playing";
+  const hostTools = (
+    <div className={styles.hostTools}>
+      <HostRecoveryLink gameCode={gameCode} managerToken={managerToken} />
+      {teams.length > 0 ? (
+        <button
+          type="button"
+          className={styles.rescueTrigger}
+          onClick={() => setRescueOpen(true)}
+          data-testid="rescue-open"
+        >
+          <RefreshIcon />
+          Reconnect a team
+        </button>
+      ) : null}
+    </div>
+  );
+
   return (
     <main className={styles.shell}>
       <header className={styles.header}>
@@ -379,25 +410,10 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
         onExtend={() => void handleExtendGame()}
       />
 
-      {/* The host tools, the invite card, the player, the round card and End
-          game are all children of .column: one stack on phones (in this
-          order), and on a laptop two columns with the round card on the right
-          and the rest under the video on the left (issue #370). */}
+      {/* During play, recovery follows the round controls in the phone stack.
+          Laptops keep the round card beside the player (issue #370). */}
       <div className={styles.column}>
-        <div className={styles.hostTools}>
-          <HostRecoveryLink gameCode={gameCode} managerToken={managerToken} />
-          {teams.length > 0 ? (
-            <button
-              type="button"
-              className={styles.rescueTrigger}
-              onClick={() => setRescueOpen(true)}
-              data-testid="rescue-open"
-            >
-              <RefreshIcon />
-              Reconnect a team
-            </button>
-          ) : null}
-        </div>
+        {isPlaying ? null : hostTools}
 
         {game.status === "waiting" ? <InviteCard gameCode={gameCode} teams={teams} /> : null}
 
@@ -421,7 +437,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
           />
         </div>
 
-        <section className={styles.card}>
+        <section className={isPlaying ? `${styles.card} ${styles.playingRound}` : styles.card}>
           {currentSong ? (
             <div className={styles.songBlock}>
               {isSoundtrackRound ? <SoundtrackBadge /> : null}
@@ -615,6 +631,8 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
           {laptopLayout ? null : scoreReadout}
           {setlistLine}
         </section>
+
+        {isPlaying ? hostTools : null}
 
         <footer className={styles.endGameFooter}>
           <button
