@@ -172,6 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-12-05: Keyboard focus stays visible above the host setup actions on short screens, and Enter on a genre or decade cannot start a game. (#493)
 - 2026-12-05: Round controls fit on shorter host screens, and ending the game opens Final Results at its heading. (e17c812)
 - 2026-12-05: Hosts can reload the console after ending a game and still see Final Results and the Setlist while the game is retained. (32a5c60)
 
