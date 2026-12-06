@@ -13,6 +13,13 @@ test("3-round game: award accumulates and podium renders on display", async ({ b
     genreName: "Rock",
   });
   const code = manager.gameCode;
+  const host = manager.page;
+
+  const visitor = await (await browser.newContext()).newPage();
+  const consolePath = `/manager/game/${code}`;
+  const hostGate = visitor.getByText("You're not the host of this game.");
+  await visitor.goto(consolePath);
+  await expect(hostGate).toBeVisible();
 
   const team = await joinAsTeam(browser, code, "Solo");
 
@@ -69,6 +76,32 @@ test("3-round game: award accumulates and podium renders on display", async ({ b
   const dialog = manager.page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: /^end game$/i }).click();
+
+  const hostResults = host.getByRole("heading", { name: /final results/i });
+  const standings = host.getByTestId("final-scoreboard").locator("[data-rank='1']");
+  const songs = host.getByTestId("setlist-row");
+  await expect(hostResults).toBeVisible({ timeout: 15_000 });
+  await expect(host.getByText("WINNER")).toBeVisible();
+  await expect(standings).toHaveText(new RegExp(`Solo\\s*${runningTotal}$`));
+  await expect(songs).toHaveCount(4);
+  const playedSongs = await songs.allTextContents();
+  await expect.poll(() => host.evaluate(
+    (gameCode) => window.localStorage.getItem(`game:${gameCode}:manager-token`), code,
+  )).toBeNull();
+
+  await host.reload();
+  await expect(host).toHaveURL(new RegExp(`${consolePath}$`));
+  await expect(hostResults).toBeVisible();
+  await expect(host.getByText("WINNER")).toBeVisible();
+  await expect(standings).toHaveText(new RegExp(`Solo\\s*${runningTotal}$`));
+  await expect(songs).toHaveText(playedSongs);
+  await expect(host.getByTestId("export-download")).toBeEnabled();
+  await expect(host.getByTestId("start-round")).toHaveCount(0);
+  await expect(host.getByTestId("end-game")).toHaveCount(0);
+
+  await visitor.reload();
+  await expect(hostGate).toBeVisible();
+  await expect(visitor.getByTestId("setlist")).toHaveCount(0);
 
   await expect(endScreenHeading).toBeVisible({ timeout: 15_000 });
   await expect(display.getByText("WINNER")).toBeVisible();

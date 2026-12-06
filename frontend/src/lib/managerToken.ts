@@ -38,6 +38,38 @@ export function clearManagerToken(gameCode: string): void {
   }
 }
 
+// A game start identifies which finished game this browser ended, even if its
+// code is reused. It only unlocks the local read-only results view.
+function finishedGameKey(gameCode: string): string {
+  return `game:${gameCode}:finished-start`;
+}
+
+export function getFinishedGameStart(gameCode: string): string | null {
+  try {
+    return window.localStorage.getItem(finishedGameKey(gameCode));
+  } catch {
+    return null;
+  }
+}
+
+export function rememberFinishedGame(gameCode: string, startedAt: string): void {
+  try {
+    window.localStorage.setItem(finishedGameKey(gameCode), String(Date.parse(startedAt)));
+  } catch {
+    // The current tab can still show its final board.
+  }
+}
+
+export function forgetFinishedGame(gameCode: string, finishedStart: string): void {
+  try {
+    if (getFinishedGameStart(gameCode) === finishedStart) {
+      window.localStorage.removeItem(finishedGameKey(gameCode));
+    }
+  } catch {
+    // A later visit can retry cleanup.
+  }
+}
+
 // --- Host recovery link (T4.10) -------------------------------------------
 //
 // The console offers a "backup host link" of the form

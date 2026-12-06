@@ -1,4 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type RefObject } from "react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ComponentRef,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 import { useCountUp } from "../hooks/useCountUp";
 import type { Team } from "../lib/types";
 import styles from "./EndScreen.module.css";
@@ -7,6 +14,7 @@ import { LaurelIcon } from "./icons";
 interface Props {
   teams: Team[];
   gameCode: string;
+  headingRef?: RefObject<ComponentRef<"h1"> | null>;
   // The display's version: the whole screen fits its frame with no scroll
   // (podium beside the leaderboard on a landscape frame). The phones keep the
   // scrolling column. Needs a size container around it (DisplayPage's
@@ -190,7 +198,7 @@ function PodiumCard({
   );
 }
 
-export function EndScreen({ teams, gameCode, fit = false }: Props) {
+export function EndScreen({ teams, gameCode, headingRef, fit = false }: Props) {
   const groups = useMemo(() => groupByScore(teams), [teams]);
   const { visible: scoreboard, hidden: hiddenCount } = useMemo(
     () => capScoreboard(flattenWithRanks(groups)),
@@ -213,7 +221,9 @@ export function EndScreen({ teams, gameCode, fit = false }: Props) {
         <span className={styles.trophy} aria-hidden="true">
           <LaurelIcon />
         </span>
-        <h1 className={styles.title}>FINAL RESULTS</h1>
+        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={styles.title}>
+          FINAL RESULTS
+        </h1>
         <p className={styles.subtitle}>
           Game <span className={styles.codeText}>{gameCode}</span>
           {teamCount > 0 ? <span className={styles.dot}>·</span> : null}
