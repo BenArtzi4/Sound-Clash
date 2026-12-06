@@ -150,6 +150,36 @@ describe("ManagerCreateGamePage", () => {
     expect(submit).toBeEnabled();
   });
 
+  it("scrolls a keyboard-focused genre clear of the sticky actions", async () => {
+    vi.mocked(listGenres).mockResolvedValueOnce([{ id: "g1", name: "Rock", slug: "rock" }]);
+    renderPage();
+    const rock = await screen.findByRole("checkbox", { name: "Rock" });
+    const actions = screen.getByRole("button", { name: "Create game" }).parentElement!;
+    actions.style.position = "sticky";
+    const matches = rock.matches.bind(rock);
+    vi.spyOn(rock, "matches").mockImplementation(
+      (selector) => selector === ":focus-visible" || matches(selector),
+    );
+    const rockBounds = vi.spyOn(rock, "getBoundingClientRect");
+    rockBounds.mockReturnValue(new window.DOMRect(16, 377, 156, 56));
+    vi.spyOn(actions, "getBoundingClientRect").mockReturnValue(
+      new window.DOMRect(16, 404, 343, 144),
+    );
+    const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+    try {
+      rock.focus();
+      expect(rock).toHaveFocus();
+      expect(scroll).toHaveBeenCalledWith({ top: 33, behavior: "instant" });
+
+      scroll.mockClear();
+      rockBounds.mockReturnValue(new window.DOMRect(16, 344, 156, 56));
+      fireEvent.focusIn(rock);
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it("marks the game as a test run when the page was opened with ?test=1", async () => {
     vi.mocked(listGenres).mockResolvedValueOnce([{ id: "g1", name: "Rock", slug: "rock" }]);
     vi.mocked(createGame).mockResolvedValueOnce({
