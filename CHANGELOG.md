@@ -178,6 +178,7 @@ This project does not currently cut versioned releases; every change lands direc
 - 2026-12-05: Hosts can reload the console after ending a game and still see Final Results and the Setlist while the game is retained. (32a5c60)
 - 2026-12-05: The live Display keeps its standings readable when resized to a short portrait screen. (20e52c1)
 
+- 2026-12-05: Long team names no longer cover the Sound Clash wordmark in the phone waiting room. (b8f616a)
 - 2026-12-04: Next Round waits for pending verdicts so a fast tap cannot skip a score the host just awarded. (#485)
 - 2026-12-03: The live Display keeps the join panel in view when resized to a short landscape screen. (79d05d9)
 - 2026-12-01: Host setup loads genres and song counts when Genres opens, and lets hosts retry there if either fails. (c52d83c)
