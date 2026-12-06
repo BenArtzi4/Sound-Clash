@@ -172,6 +172,8 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-12-05: Round controls fit on shorter host screens, and ending the game opens Final Results at its heading. (e17c812)
+- 2026-12-05: Hosts can reload the console after ending a game and still see Final Results and the Setlist while the game is retained. (32a5c60)
 - 2026-12-05: The live Display keeps its standings readable when resized to a short portrait screen. (20e52c1)
 
 - 2026-12-04: Next Round waits for pending verdicts so a fast tap cannot skip a score the host just awarded. (#485)
