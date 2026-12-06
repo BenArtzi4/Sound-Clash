@@ -30,7 +30,7 @@ import { useResumeOnVisible } from "../hooks/useResumeOnVisible";
 import { useHostPlayer } from "../hooks/useHostPlayer";
 import { useScoring } from "../hooks/useScoring";
 import { useSetlistProgress } from "../hooks/useSetlistProgress";
-import { parseRecoveryHash } from "../lib/managerToken";
+import { forgetFinishedGame, getFinishedGameStart, parseRecoveryHash } from "../lib/managerToken";
 import {
   ARTIST_POINTS,
   BONUS_POINTS,
@@ -67,6 +67,20 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     }
   }, [hash, pathname, search, navigate]);
   const { state, status, finalBoard, refresh } = useGameChannel(gameCode);
+  const [finishedStart] = useState(() => getFinishedGameStart(gameCode));
+  const liveStart = state ? String(Date.parse(state.game.started_at)) : null;
+  const resultsGame = state?.game ?? finalBoard?.game;
+  const canViewResults =
+    resultsGame?.status === "ended" && finishedStart === String(Date.parse(resultsGame.started_at));
+  const checkingFinishedGame = finishedStart !== null && !state && status !== "gone";
+  useEffect(() => {
+    if (
+      finishedStart !== null &&
+      (status === "gone" || (liveStart && liveStart !== finishedStart))
+    ) {
+      forgetFinishedGame(gameCode, finishedStart);
+    }
+  }, [gameCode, finishedStart, liveStart, status]);
   const player = usePlayerReady();
   // Host-only "reconnect a team" rescue modal (issue #183).
   const [rescueOpen, setRescueOpen] = useState(false);
@@ -147,7 +161,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     () => livePlayer()?.resumeIfPaused(),
   );
 
-  if (!managerToken) {
+  if (!managerToken && !canViewResults && !checkingFinishedGame) {
     return (
       <main className={styles.shell}>
         <p className="error">You're not the host of this game.</p>
@@ -232,6 +246,8 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
       </main>
     );
   }
+
+  if (!managerToken) return null;
 
   const lockedTeam = game.buzzed_team_id != null ? state.teams.get(game.buzzed_team_id) : null;
   const round = state.currentRound;
