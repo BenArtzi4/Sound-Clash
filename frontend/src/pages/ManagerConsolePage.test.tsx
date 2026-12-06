@@ -197,7 +197,12 @@ import { peekNextSongDirect } from "../hooks/usePeekNextSong";
 import { useSetlistProgress } from "../hooks/useSetlistProgress";
 import type { ActiveGame, GameRound, SelectSongResponse, Team } from "../lib/types";
 import { ToastProvider } from "../context/ToastContext";
-import { setManagerToken, getManagerToken } from "../lib/managerToken";
+import {
+  getFinishedGameStart,
+  getManagerToken,
+  rememberFinishedGame,
+  setManagerToken,
+} from "../lib/managerToken";
 import {
   fireGame,
   fireRound,
@@ -2169,6 +2174,72 @@ describe("ManagerConsolePage", () => {
     await waitFor(() => expect(endGame).toHaveBeenCalledWith("ABCDEF", TOKEN));
     await waitFor(() => expect(getManagerToken("ABCDEF")).toBeNull());
   });
+
+  it("reopens only this completed game after remounting without a manager token", async () => {
+    const playing = makeActiveGame({ status: "playing", round_number: 1 });
+    const ended = { ...playing, status: "ended" as const, ended_at: "2026-05-05T13:00:00Z" };
+    setHydrate({
+      game: playing,
+      teams: [makeTeam({ id: "t1", name: "Alice", score: 10 })],
+      rounds: [makeRound({ song_id: "song-1", title_claimed_by: "t1" })],
+    });
+    setSongFetch({
+      id: "song-1",
+      title: "Bohemian Rhapsody",
+      artist: "Queen",
+      youtube_id: "fJ9rUzIMcZQ",
+    });
+    vi.mocked(endGame).mockResolvedValueOnce({
+      game_code: "ABCDEF",
+      status: "ended",
+      ended_at: ended.ended_at,
+    });
+    const live = renderConsole();
+    await act(fireSubscribed);
+    fireEvent.click(await screen.findByTestId("end-game"));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: /^end game$/i }),
+    );
+    await waitFor(() => expect(getManagerToken("ABCDEF")).toBeNull());
+    setHydrate({ game: ended });
+    act(() => fireGame(makePayload<ActiveGame>("active_games", "UPDATE", { new: ended })));
+    expect(await screen.findByTestId("setlist-row")).toHaveTextContent("Bohemian Rhapsody");
+    live.unmount();
+
+    const completed = renderConsole();
+    await act(fireSubscribed);
+    expect(await screen.findByRole("heading", { name: /final results/i })).toBeInTheDocument();
+    expect(screen.getByTestId("final-scoreboard")).toHaveTextContent(/Alice\s*10/);
+    expect(await screen.findByTestId("setlist-row")).toHaveTextContent("Bohemian Rhapsody");
+    expect(screen.queryByTestId("end-game")).not.toBeInTheDocument();
+    act(() =>
+      fireGame(makePayload<ActiveGame>("active_games", "DELETE", { old: { game_code: "ABCDEF" } })),
+    );
+    expect(await screen.findByText(/this game has ended or expired/i)).toBeInTheDocument();
+    expect(screen.getByTestId("final-scoreboard")).toHaveTextContent(/Alice\s*10/);
+    expect(getFinishedGameStart("ABCDEF")).toBeNull();
+    completed.unmount();
+
+    setHydrate({ game: null, teams: [], rounds: [] });
+    renderConsole();
+    await act(fireSubscribed);
+    expect(await screen.findByText(/you're not the host/i)).toBeInTheDocument();
+  });
+
+  it.each(["waiting", "playing", "ended"] as const)(
+    "refuses a reused code for a %s game when only the previous game's marker exists",
+    async (status) => {
+      window.localStorage.clear();
+      rememberFinishedGame("ABCDEF", "2026-05-04T12:00:00.000Z");
+      setHydrate({ game: makeActiveGame({ status }), teams: [], rounds: [] });
+      renderConsole();
+      await act(fireSubscribed);
+      expect(screen.getByText(/you're not the host/i)).toBeInTheDocument();
+      expect(screen.queryByTestId("end-game")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("setlist")).not.toBeInTheDocument();
+      expect(getFinishedGameStart("ABCDEF")).toBeNull();
+    },
+  );
 
   it("renders the EndScreen with the FINAL RESULTS heading when the game is ended", async () => {
     setHydrate({

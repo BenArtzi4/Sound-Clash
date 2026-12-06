@@ -9,7 +9,7 @@ import {
   RpcError,
 } from "./useManagerActions";
 import { selectNextSongDirect } from "./useSelectNextSong";
-import { clearManagerToken } from "../lib/managerToken";
+import { clearManagerToken, getManagerToken, rememberFinishedGame } from "../lib/managerToken";
 import {
   ARTIST_POINTS,
   BONUS_POINTS,
@@ -712,7 +712,7 @@ export function useScoring(
   }
 
   async function performEnd() {
-    if (busy || !managerToken) return;
+    if (busy || !managerToken || !state) return;
     // Toast fires before the network call so the manager gets immediate
     // feedback the click registered; if endGame() fails reportError() will
     // surface the failure on top.
@@ -720,8 +720,12 @@ export function useScoring(
     setBusy(true);
     try {
       await endGame(gameCode, managerToken);
+      // Another tab may have replaced this code's credentials during the request.
+      if (getManagerToken(gameCode) === managerToken) {
+        rememberFinishedGame(gameCode, state.game.started_at);
+        clearManagerToken(gameCode);
+      }
       livePlayer()?.stop();
-      clearManagerToken(gameCode);
     } catch (err) {
       reportError(err);
     } finally {
