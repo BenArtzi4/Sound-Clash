@@ -91,6 +91,7 @@
 }
 .actions :global(.btn-primary) {
   width: 100%;
+  scroll-margin-block-end: var(--space-2);
 }
 /* The agreement line (YouTube API policy III.A.2): under Join game on a phone,
    on its own line under both buttons on wider screens. */

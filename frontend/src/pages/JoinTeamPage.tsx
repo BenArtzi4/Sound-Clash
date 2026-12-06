@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { GameCodeField } from "../components/GameCodeField";
 import { AgreeNote } from "../components/LegalLinks";
@@ -19,6 +19,7 @@ export function JoinTeamPage() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const joinButtonRef = useRef<HTMLButtonElement>(null);
   // Rejoin-by-link (issue #183): a host-shown QR opens /join/<CODE>#rt=<token>.
   // If we land with a valid token fragment, reconnect straight to the team and
   // skip the form; on failure, drop to the manual form with a message.
@@ -76,6 +77,11 @@ export function JoinTeamPage() {
       cancelled = true;
     };
   }, [hash, paramCode, navigate]);
+
+  useEffect(() => {
+    // Scrubbing a failed reconnect link resets the route scroll.
+    if (error) joinButtonRef.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  }, [error, hash]);
 
   const trimmedName = name.trim();
   const codeValid = CODE_RE.test(code);
@@ -137,7 +143,11 @@ export function JoinTeamPage() {
 
   return (
     <main className={styles.shell}>
-      <form className={styles.card} onSubmit={handleSubmit}>
+      <form
+        className={styles.card}
+        onSubmit={handleSubmit}
+        aria-describedby={error ? "join-error" : undefined}
+      >
         <div className={styles.brand}>
           <Logo size="small" />
         </div>
@@ -174,7 +184,11 @@ export function JoinTeamPage() {
           <p className={styles.hint}>Lost your team? Ask the host to reconnect you.</p>
         </div>
 
-        {error ? <p className="error">{error}</p> : null}
+        {error ? (
+          <p id="join-error" className="error" role="alert">
+            {error}
+          </p>
+        ) : null}
 
         <div className={styles.actions}>
           <Link to="/" className="btn btn-ghost">
@@ -184,7 +198,12 @@ export function JoinTeamPage() {
               shows it right under Join game; on wider screens it wraps to its
               own line under the two buttons. */}
           <AgreeNote action="joining" className={styles.agree} />
-          <button type="submit" className="btn btn-primary" disabled={!submittable}>
+          <button
+            ref={joinButtonRef}
+            type="submit"
+            className="btn btn-primary"
+            disabled={!submittable}
+          >
             {busy ? (
               <>
                 <span className={styles.spinner} data-testid="submit-spinner" aria-hidden="true" />

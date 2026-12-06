@@ -174,6 +174,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 - 2026-12-05: Keyboard focus stays visible above the host setup actions on short screens, and Enter on a genre or decade cannot start a game. (#493)
 - 2026-12-05: Round controls fit on shorter host screens, and ending the game opens Final Results at its heading. (e17c812)
+- 2026-12-05: The Join form announces errors and keeps Join game within reach on short screens after a rejected join or reconnect link. (#494)
 - 2026-12-05: Hosts can reload the console after ending a game and still see Final Results and the Setlist while the game is retained. (32a5c60)
 
 - 2026-12-04: Next Round waits for pending verdicts so a fast tap cannot skip a score the host just awarded. (#485)
