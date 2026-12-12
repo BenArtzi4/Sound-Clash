@@ -18,6 +18,7 @@ FastAPI, so backend traces only cover create / join / bonus / end.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 
 from fastapi import FastAPI
 from opentelemetry import trace
@@ -51,4 +52,6 @@ def _configure(app: FastAPI) -> None:
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     trace.set_tracer_provider(provider)
     FastAPIInstrumentor.instrument_app(app, tracer_provider=provider)
-    HTTPXClientInstrumentor().instrument(tracer_provider=provider)
+    # OpenTelemetry leaves the instrumentor constructor untyped.
+    httpx_instrumentor: Callable[[], HTTPXClientInstrumentor] = HTTPXClientInstrumentor
+    httpx_instrumentor().instrument(tracer_provider=provider)
