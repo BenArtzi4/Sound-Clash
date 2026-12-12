@@ -28,7 +28,7 @@ The browser calls Postgres directly via PostgREST; Python is never in the buzz p
 ## 3. The Hot Path, Step by Step
 
 ```
-┌────────────┐  1. supabase.rpc('buzz_in', { p_game_code, p_team_id })
+┌────────────┐  1. supabase.rpc('buzz_in', { p_game_code, p_team_id, p_round_id })
 │ Browser    │ ─────────────────────────────────────────────────────────┐
 │ (team tab) │                                                          │
 └────────────┘                                                          ▼
@@ -45,6 +45,7 @@ The browser calls Postgres directly via PostgREST; Python is never in the buzz p
                                                   │         locked_at = now()          │
                                                   │   WHERE game_code = p_game_code    │
                                                   │     AND status = 'playing'         │
+                                                  │     AND current_round_id = …       │
                                                   │     AND buzzed_team_id IS NULL     │
                                                   │  RETURNING ...                     │
                                                   └────────────────┬───────────────────┘
@@ -90,7 +91,7 @@ Postgres MVCC + row-level locking guarantees:
 2. Postgres acquires a row lock. The first transaction proceeds; the second blocks.
 3. The first sees `buzzed_team_id IS NULL`, sets it to its team, commits. Lock released.
 4. The second now reads the post-commit snapshot: `buzzed_team_id` is non-null. The `WHERE buzzed_team_id IS NULL` predicate matches zero rows. UPDATE returns "0 rows affected."
-5. The PL/pgSQL function detects this via `IF NOT FOUND` and returns `locked: false` with the current holder.
+5. The PL/pgSQL function detects this via `IF NOT FOUND` and returns `locked: false` with the holder if the round still matches.
 
 This is well-trodden Postgres territory. No advisory locks, no `SELECT FOR UPDATE`, no application-level coordination needed.
 
@@ -100,9 +101,10 @@ This is well-trodden Postgres territory. No advisory locks, no `SELECT FOR UPDAT
 # tests/db/test_buzz_in_race.py
 async def test_concurrent_buzz_one_winner():
     game_code = await create_test_game()
+    round_id = await start_test_round(game_code)
     team_ids = [await create_test_team(game_code) for _ in range(10)]
     results = await asyncio.gather(*[
-        rpc_buzz_in(game_code, team_id) for team_id in team_ids
+        rpc_buzz_in(game_code, team_id, round_id) for team_id in team_ids
     ])
     winners = [r for r in results if r["locked"]]
     assert len(winners) == 1
@@ -110,9 +112,11 @@ async def test_concurrent_buzz_one_winner():
 
 This test is required to pass 100 consecutive runs before merging Phase 3.
 
-### Why the rest of the system trusts MVCC
+### Round advances and final standings
 
-`start_round`, `award_attempt`, `release_buzz_lock`, `select_next_song`, and `end_game` all use single-row UPDATEs on `active_games`. They serialize on the same row lock as `buzz_in`. The consequence: if a manager calls `select_next_song` at the same nanosecond a team calls `buzz_in`, one wins and the other sees the post-commit state. Either ordering is valid because both operations are intent-level commands the manager would resolve manually.
+The tap carries the UUID of the round on the team screen. When a round advance commits first, Postgres rechecks the buzz UPDATE against the new game row and rejects the previous round's press. When the press commits first, it claims the old round and the advance clears that lock. The winner and losers keep the same response behavior within one round. [Postgres transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+
+`award_attempt`, `release_buzz_lock` and `select_next_song` take an advisory transaction lock keyed by game code. Migration 065 makes `award_bonus`, `end_game` and `cleanup_expired_games` use that lock too. The final snapshot includes host actions that committed before it. A host action waiting on a finished game rechecks state and rejects its write. The buzzer path uses only the conditional update on `active_games`.
 
 ## 5. Subscribing to Game State
 

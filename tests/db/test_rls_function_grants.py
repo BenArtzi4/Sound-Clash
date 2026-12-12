@@ -32,25 +32,22 @@ import uuid
 import asyncpg
 import pytest
 
-from ._helpers import create_test_game, create_test_song, create_test_team
+from ._helpers import call_buzz_in, create_test_game, create_test_song, create_test_team
 
 pytestmark = pytest.mark.needs_docker
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("guarded", [False, True])
 async def test_anon_can_execute_buzz_in(
-    db: asyncpg.Connection, anon_conn: asyncpg.Connection
+    db: asyncpg.Connection, anon_conn: asyncpg.Connection, guarded: bool
 ) -> None:
     game_code = await create_test_game(db, status="playing")
     team_id = await create_test_team(db, game_code)
-
-    rows = await anon_conn.fetch(
-        "SELECT locked, locked_team_id, locked_at FROM buzz_in($1, $2)",
-        game_code,
-        team_id,
-    )
-    assert len(rows) == 1
-    assert rows[0]["locked"] is True
+    song_id = await create_test_song(db)
+    round_id = await db.fetchval("SELECT start_round($1, $2)", game_code, song_id)
+    row = await call_buzz_in(anon_conn, game_code, team_id, round_id=round_id if guarded else None)
+    assert row is not None and row["locked"] is True
 
 
 @pytest.mark.asyncio
@@ -294,9 +291,7 @@ async def test_anon_can_execute_the_artist_pick_rpcs(
     assert [dict(r) for r in rows] == [
         {"artist_key": "zed band", "name": "Zed Band", "kind": "en", "aliases": []}
     ]
-    status = await anon_conn.fetchrow(
-        "SELECT * FROM artist_pick_status($1::text[])", ["zed band"]
-    )
+    status = await anon_conn.fetchrow("SELECT * FROM artist_pick_status($1::text[])", ["zed band"])
     assert dict(status) == {"ready": False, "level": 1, "levels": 4, "min_artists": 5}
 
 
@@ -342,7 +337,9 @@ async def test_anon_peek_reaches_the_revoked_helper_through_the_definer(
     even though anon cannot call pick_next_song directly -- the SECURITY
     DEFINER RPC calls the helper as its owner."""
     game_code = await create_test_game(db, status="playing")
-    token = await db.fetchval("SELECT manager_token FROM game_secrets WHERE game_code = $1", game_code)
+    token = await db.fetchval(
+        "SELECT manager_token FROM game_secrets WHERE game_code = $1", game_code
+    )
     rock = await db.fetchval("SELECT id FROM genres WHERE slug = 'rock'")
     await db.execute(
         "UPDATE active_games SET selected_genres = ARRAY[$1::uuid] WHERE game_code = $2",
@@ -491,8 +488,9 @@ async def test_award_attempt_integer_overload_dropped(db: asyncpg.Connection) ->
         # Format matches pg_get_function_identity_arguments() output:
         # "<param_name> <type>, ..." -- type names use Postgres canonical
         # spelling ("character" for char(N), "integer" for int, etc.).
-        # buzz_in: single signature; entire function is anon-callable.
+        # Keep the legacy overload available while older team tabs are open.
         ("buzz_in", "p_game_code character, p_team_id uuid"),
+        ("buzz_in", "p_game_code character, p_team_id uuid, p_round_id uuid"),
         ("award_manager_bonus", "p_game_code text, p_manager_token uuid, p_team_id uuid"),
         # award_attempt: the boolean overload (mig 043, T7.1) is now the only
         # signature -- migration 044 dropped the integer overload (mig 036) that

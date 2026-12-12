@@ -10,9 +10,44 @@ import uuid
 import asyncpg
 import pytest
 
-from ._helpers import call_buzz_in, create_test_game, create_test_song, create_test_team
+from ._helpers import (
+    call_buzz_in,
+    create_test_game,
+    create_test_song,
+    create_test_team,
+    while_first_transaction_is_open,
+)
 
 pytestmark = pytest.mark.needs_docker
+
+
+@pytest.mark.asyncio
+async def test_buzz_waiting_on_round_advance_cannot_claim_new_round(db, pool):
+    code = await create_test_game(db)
+    delayed_team = await create_test_team(db, code)
+    fresh_team = await create_test_team(db, code)
+    first_song = await create_test_song(db)
+    next_song = await create_test_song(db, youtube_id="bcdefghijkl")
+    first_round = await db.fetchval("SELECT start_round($1, $2)", code, first_song)
+
+    next_round, delayed = await while_first_transaction_is_open(
+        db,
+        pool,
+        lambda conn: conn.fetchval("SELECT start_round($1, $2)", code, next_song),
+        lambda conn: call_buzz_in(conn, code, delayed_team, round_id=first_round),
+    )
+    assert tuple(delayed) == (False, None, None)
+    explicit_null = await db.fetchrow(
+        "SELECT * FROM buzz_in($1, $2, NULL::uuid)", code, delayed_team
+    )
+    assert tuple(explicit_null) == (False, None, None)
+    assert (await call_buzz_in(db, code, fresh_team, round_id=next_round))["locked"]
+    stale = await call_buzz_in(db, code, delayed_team, round_id=first_round)
+    assert tuple(stale) == (False, None, None)
+
+    same_round_loss = await call_buzz_in(db, code, delayed_team, round_id=next_round)
+    assert same_round_loss["locked"] is False
+    assert same_round_loss["locked_team_id"] == fresh_team
 
 
 @pytest.mark.asyncio
@@ -148,7 +183,5 @@ async def test_buzz_sets_active_games_lock_only_not_round(
     )
     assert active_lock == team_id
     # ...and buzz_in no longer touches game_rounds.buzzed_team_id.
-    round_lock = await db.fetchval(
-        "SELECT buzzed_team_id FROM game_rounds WHERE id = $1", round_id
-    )
+    round_lock = await db.fetchval("SELECT buzzed_team_id FROM game_rounds WHERE id = $1", round_id)
     assert round_lock is None

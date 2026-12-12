@@ -15,7 +15,7 @@ import asyncio
 import asyncpg
 import pytest
 
-from ._helpers import create_test_game, create_test_team
+from ._helpers import call_buzz_in, create_test_game, create_test_song, create_test_team
 
 pytestmark = [pytest.mark.stress, pytest.mark.needs_docker]
 
@@ -25,14 +25,12 @@ async def test_concurrent_buzz_one_winner(db: asyncpg.Connection, pool: asyncpg.
     """10 teams call buzz_in simultaneously; exactly one row reports locked=true."""
     game_code = await create_test_game(db, status="playing")
     team_ids = [await create_test_team(db, game_code) for _ in range(10)]
+    song_id = await create_test_song(db)
+    round_id = await db.fetchval("SELECT start_round($1, $2)", game_code, song_id)
 
     async def race(team_id: object) -> asyncpg.Record:
         async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                "SELECT locked, locked_team_id, locked_at FROM buzz_in($1, $2)",
-                game_code,
-                team_id,
-            )
+            row = await call_buzz_in(conn, game_code, team_id, round_id=round_id)
             assert row is not None
             return row
 

@@ -183,6 +183,7 @@ describe("TeamGameplayPage — stale buzz lock recovery (#254)", () => {
       expect(supabaseMock.rpc).toHaveBeenCalledWith("buzz_in", {
         p_game_code: "ABCDEF",
         p_team_id: "team-1",
+        p_round_id: "r3",
       });
     });
   });

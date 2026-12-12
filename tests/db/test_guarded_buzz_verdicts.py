@@ -15,6 +15,7 @@ from ._helpers import (
     create_test_song,
     create_test_team,
     fetch_manager_token,
+    while_first_transaction_is_open,
 )
 
 pytestmark = pytest.mark.needs_docker
@@ -73,33 +74,6 @@ async def test_delayed_verdict_and_continue_cannot_change_a_new_buzz(db, same_te
     ] == next_team
 
 
-async def _while_first_transaction_is_open(db, pool, first, second, *, before_commit=None):
-    """Release the first transaction only once the second asks Postgres for a lock."""
-    async with pool.acquire() as peer:
-        async with db.transaction():
-            first_result = await first(db)
-            task = asyncio.create_task(second(peer))
-            try:
-                async with asyncio.timeout(5):
-                    while not await db.fetchval(
-                        "SELECT $1 = ANY(pg_blocking_pids($2))",
-                        db.get_server_pid(),
-                        peer.get_server_pid(),
-                    ):
-                        if task.done():
-                            task.result()
-                            pytest.fail("Second verdict returned before the first committed")
-                        await asyncio.sleep(0.01)
-                if before_commit is not None:
-                    await before_commit(db)
-            except BaseException:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-                raise
-        (second_result,) = await asyncio.gather(task, return_exceptions=True)
-    return first_result, second_result
-
-
 @pytest.mark.parametrize("guarded", [False, True])
 @pytest.mark.parametrize(
     ("first_flags", "second_flags", "score", "error"),
@@ -115,7 +89,7 @@ async def test_overlapping_verdicts_only_apply_valid_points(
     code, token, round_id, _, _ = await _setup(db)
     attempt_id = await _attempt_id(db, code) if guarded else None
 
-    result, following = await _while_first_transaction_is_open(
+    result, following = await while_first_transaction_is_open(
         db,
         pool,
         lambda conn: _award(conn, code, token, round_id, attempt_id, **first_flags),
@@ -237,7 +211,7 @@ async def test_lock_change_during_verdict_rolls_back_all_writes(db, pool):
         )
         assert (await call_buzz_in(conn, code, bravo))["locked"]
 
-    _, error = await _while_first_transaction_is_open(
+    _, error = await while_first_transaction_is_open(
         db,
         pool,
         block_score,

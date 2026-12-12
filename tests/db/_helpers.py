@@ -6,11 +6,13 @@ goes here.
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import uuid
 from typing import Literal
 
 import asyncpg
+import pytest
 
 GameStatus = Literal["waiting", "playing", "ended"]
 
@@ -117,15 +119,41 @@ async def call_buzz_in(
     conn: asyncpg.Connection,
     game_code: str,
     team_id: uuid.UUID,
+    *,
+    round_id: uuid.UUID | None = None,
 ) -> asyncpg.Record | None:
     """Invoke buzz_in and return the single row (or None if zero rows).
 
     The function returns one row when the game exists, regardless of whether
     the lock was won; zero rows only when game_code matches no row.
     """
-    rows = await conn.fetch(
-        "SELECT locked, locked_team_id, locked_at FROM buzz_in($1, $2)",
-        game_code,
-        team_id,
-    )
-    return rows[0] if rows else None
+    if round_id is None:
+        return await conn.fetchrow("SELECT * FROM buzz_in($1, $2)", game_code, team_id)
+    return await conn.fetchrow("SELECT * FROM buzz_in($1, $2, $3)", game_code, team_id, round_id)
+
+
+async def while_first_transaction_is_open(db, pool, first, second, *, before_commit=None):
+    """Commit the first call only once Postgres reports it is blocking the second."""
+    async with pool.acquire() as peer:
+        async with db.transaction():
+            first_result = await first(db)
+            task = asyncio.create_task(second(peer))
+            try:
+                async with asyncio.timeout(5):
+                    while not await db.fetchval(
+                        "SELECT $1 = ANY(pg_blocking_pids($2))",
+                        db.get_server_pid(),
+                        peer.get_server_pid(),
+                    ):
+                        if task.done():
+                            task.result()
+                            pytest.fail("Second call returned before the first committed")
+                        await asyncio.sleep(0.01)
+                if before_commit is not None:
+                    await before_commit(db)
+            except BaseException:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                raise
+        (second_result,) = await asyncio.gather(task, return_exceptions=True)
+    return first_result, second_result

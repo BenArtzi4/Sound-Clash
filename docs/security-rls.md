@@ -74,7 +74,7 @@ After a successful **End game**, the console removes the manager token and keeps
 
 | RPC function | anon EXECUTE | service_role EXECUTE |
 |---|---|---|
-| `buzz_in`               | ✅ (no extra auth: knowing the game-code is the auth) | ✅ |
+| `buzz_in`               | ✅ (legacy and round-bound overloads; both require team membership in the named game) | ✅ |
 | `award_attempt`         | ✅ (token-gated: validates `p_manager_token` in-body) | ✅ |
 | `release_buzz_lock`     | ✅ (token-gated: same as above) | ✅ |
 | `select_next_song`      | ✅ (token-gated: legacy and round-guarded signatures, migrations 022 and 057) | ✅ |

@@ -30,12 +30,15 @@ function buildState(
     status: "waiting" | "playing" | "ended";
     buzzedTeamId: string | null;
     roundNumber: number;
+    roundId: string | null;
   }> = {},
 ): GameState {
   const game = makeActiveGame({
     status: overrides.status ?? "playing",
     buzzed_team_id: overrides.buzzedTeamId ?? null,
     round_number: overrides.roundNumber ?? 1,
+    current_round_id:
+      overrides.roundId === undefined ? `round-${overrides.roundNumber ?? 1}` : overrides.roundId,
   });
   const team = makeTeam();
   return {
@@ -47,7 +50,7 @@ function buildState(
 }
 
 describe("useBuzzer", () => {
-  it("calls rpc('buzz_in') with game code and team id", async () => {
+  it("calls rpc('buzz_in') with the game, team, and displayed round", async () => {
     const state = buildState();
     const { result } = renderHook(() => useBuzzer("ABCDEF", "team-1", state));
     await act(async () => {
@@ -56,7 +59,17 @@ describe("useBuzzer", () => {
     expect(supabaseMock.rpc).toHaveBeenCalledWith("buzz_in", {
       p_game_code: "ABCDEF",
       p_team_id: "team-1",
+      p_round_id: "round-1",
     });
+  });
+
+  it("does not send an unbound buzz if the round ID is unavailable", async () => {
+    const state = buildState({ roundId: null });
+    const { result } = renderHook(() => useBuzzer("ABCDEF", "team-1", state));
+    await act(async () => {
+      await result.current.buzz();
+    });
+    expect(supabaseMock.rpc).not.toHaveBeenCalled();
   });
 
   it("does not call rpc when game status is not playing", async () => {

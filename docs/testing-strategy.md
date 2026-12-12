@@ -86,12 +86,13 @@ The RLS tests (`test_rls_anon.py`, `test_rls_function_grants.py`) authenticate t
 | File | What it tests | Priority |
 |---|---|---|
 | `test_buzz_in_race.py` | 10 concurrent buzz_in calls → exactly 1 winner. **Loops 100×** in stress mode. | P0 |
-| `test_buzz_in_edge_cases.py` | buzz when game waiting/ended/missing; bad UUID; lock-already-held | P0 |
+| `test_buzz_in_edge_cases.py` | buzz when game waiting/ended/missing; bad UUID; lock-already-held; an old-round press waiting on an advance never claims or reports the next round's lock | P0 |
 | `test_start_round.py` | happy path; on ended game raises `game_already_ended`; advances round_number atomically | P0 |
 | `test_award_attempt.py` | award_attempt + release_buzz_lock under the multi-buzz model: title-only, artist-only, both, wrong-buzz, token validation (right/wrong/null), all error branches | P0 |
 | `test_select_next_song.py` | happy paths (random + manual pick); token validation; no_more_songs; song_not_found; closes prior open round via start_round | P0 |
 | `test_award_bonus.py` | happy path; non-positive points rejected; game-not-found; game-already-ended | P1 |
 | `test_end_game.py` | happy path; on already-ended raises | P1 |
+| `test_game_finish_order.py` | both commit orders for End game and expiry against a verdict, either bonus path, and Next round; compare the archive to accepted scores and rounds; exercise an expiry extension during the sweep | P0 |
 | `test_cleanup_expired_games.py` | manually set `expires_at` to past; invoke `cleanup_expired_games()`; verify cascade to teams + rounds | P0 |
 | `test_extend_game.py` | +1h bump semantics (incl. the GREATEST branch for overdue games); repeat calls stack; lobby extendable; token validation (wrong/null); game_not_found / game_ended | P1 |
 | `test_rls_anon.py` | as `anon` role: SELECT works on `genres` and the live-game tables, refused on `songs` / `song_genres` (mig 054: no policy, no SELECT grant for anon or authenticated); INSERT/UPDATE/DELETE rejected on every table | P0 |
