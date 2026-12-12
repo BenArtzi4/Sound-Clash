@@ -173,6 +173,7 @@ This project does not currently cut versioned releases; every change lands direc
 ### Fixed
 
 - 2026-12-12: Older phones, tablets and TV browsers can create and join games and start rounds again; on them these steps failed at once, every time. (PR #502)
+- 2026-12-12: When YouTube stalls at a song's cue, the host can choose **Play from start** to hear the same song in the current round. (719f6d3)
 - 2026-12-12: A delayed buzz can only claim the round the player saw when they tapped. (6d1c473)
 - 2026-12-12: Saved final standings include every verdict and bonus accepted before the game ended or expired. (6d1c473)
 - 2026-12-12: Admin song saves require at least one genre and leave the catalog untouched if a genre cannot be saved. (#501)
