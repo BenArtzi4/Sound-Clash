@@ -533,11 +533,16 @@ All under `/admin/songs/*`. **Admin-password auth required** on every endpoint (
 |---|---|---|
 | `GET`    | `/admin/songs` | List songs (paginated, `?page=1&per_page=50&search=&genre=`) |
 | `GET`    | `/admin/songs/{id}` | Get one song |
-| `POST`   | `/admin/songs` | Create a song (body: `title, artist, youtube_id, start_time, genre_ids[]`). Tagging the song with a soundtrack genre (Soundtracks / Israeli Soundtracks) is what makes it a +15 soundtrack round — there is no separate flag. For soundtracks, `artist` holds the film/show name (the answer revealed on screen) and `title` holds the song/clip name (shown only as a hint); set `title = artist` when there is no distinct song. |
+| `POST`   | `/admin/songs` | Create a song (body: `title, artist, youtube_id, start_time, release_year, genre_ids[]`). Tagging the song with a soundtrack genre (Soundtracks / Israeli Soundtracks) is what makes it a +15 soundtrack round — there is no separate flag. For soundtracks, `artist` holds the film/show name (the answer revealed on screen) and `title` holds the song/clip name (shown only as a hint); set `title = artist` when there is no distinct song. |
 | `PUT`    | `/admin/songs/{id}` | Update a song (full replacement; partial use PATCH if needed later). Changing the `youtube_id` also clears a dead-video flag (`unavailable_at`, mig 045) — swapping in a new video makes the song playable again immediately. |
 | `DELETE` | `/admin/songs/{id}` | Delete a song (cascades to `song_genres`) |
 | `POST`   | `/admin/songs/bulk-import` | Multipart CSV upload; columns: `title, artist, youtube_id, start_time, genres` (semicolon-separated genre slugs). A row plays as a soundtrack round when its `genres` include `soundtracks` or `israeli-soundtracks`. |
 | `POST`   | `/admin/songs/check-availability` | Probe a page of the catalog for dead YouTube videos (I-Liveness). Report-only by default; **`commit=true` persists the verdicts** so the round pickers skip dead songs (Phase 2, mig 045) — see below. |
+
+Both `POST /admin/songs` and `PUT /admin/songs/{id}` require a nonempty `genre_ids`
+array. Omitting it or sending an empty array returns `400 validation_error`. Each
+save commits the song fields and genre links together. A successful save returns the
+song with its attached genres and refreshes the setlist matching cache on the next read.
 
 Bulk import is idempotent on `youtube_id`: existing songs are updated, new ones are inserted.
 

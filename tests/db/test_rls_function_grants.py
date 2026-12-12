@@ -17,12 +17,12 @@ read-only aggregate of song counts, ``game_setlist`` / ``round_song``
 (migration 053), which return song metadata only for songs the given game
 played, and ``list_pickable_artists`` / ``artist_pick_status`` (migration
 062), which return artist names, kinds and spellings, or ready plus a coarse
-level -- never a song or a song count. The fifteen backend-only RPCs --
+level -- never a song or a song count. The sixteen backend-only RPCs --
 ``start_round``, ``end_round``, ``award_bonus``, ``end_game``,
 ``cleanup_expired_games``, ``archive_game``, ``set_song_availability``,
 ``pick_next_song``, ``song_artist_keys``, ``pick_next_pool_song``,
 ``save_game_setlist``, ``record_song_demand``, ``artist_game_rule``,
-``pickable_credits`` and ``save_game_artists`` -- must still reject anon.
+``pickable_credits``, ``save_game_artists`` and ``save_catalog_song`` -- must still reject anon.
 """
 
 from __future__ import annotations
@@ -392,6 +392,7 @@ async def test_anon_peek_reaches_the_revoked_helper_through_the_definer(
         "artist_game_rule",
         "pickable_credits",
         "save_game_artists",
+        "save_catalog_song",
     ],
 )
 async def test_backend_rpc_grant_matrix(db: asyncpg.Connection, proname: str) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 
 from ._helpers import fetch_genre_ids, insert_song
@@ -60,8 +62,67 @@ async def test_invalid_youtube_id_400(admin_client, db) -> None:
     assert resp.status_code == 400
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+@pytest.mark.parametrize("genre_fields", [{}, {"genre_ids": []}], ids=["missing", "empty"])
+async def test_song_write_requires_at_least_one_genre(
+    admin_client, db, method, genre_fields
+) -> None:
+    path = "/admin/songs"
+    if method == "PUT":
+        path += f"/{await insert_song(db, genre_slugs=['rock'])}"
+    resp = await admin_client.request(
+        method,
+        path,
+        json={"title": "Edited", "artist": "Tester", "youtube_id": "abcDEF12345", **genre_fields},
+    )
+    assert resp.status_code == 400, resp.text
+
+
+async def test_failed_create_leaves_no_orphan(admin_client, db) -> None:
+    (rock,) = await fetch_genre_ids(db, slugs=["rock"])
+    resp = await admin_client.post(
+        "/admin/songs",
+        json={
+            "title": "Rejected create",
+            "artist": "Tester",
+            "youtube_id": "abcDEF12345",
+            "genre_ids": [str(rock), str(uuid4())],
+        },
+    )
+    assert resp.status_code == 404, resp.text
+    assert await db.fetchval("SELECT count(*) FROM songs") == 0
+    assert await db.fetchval("SELECT count(*) FROM song_genres") == 0
+
+
+async def test_failed_update_preserves_song_and_genres(admin_client, db) -> None:
+    song_id = await insert_song(db, genre_slugs=["rock", "pop"])
+    await db.execute("UPDATE songs SET unavailable_at = now() WHERE id = $1", song_id)
+    song_before = await db.fetchrow("SELECT * FROM songs WHERE id = $1", song_id)
+    links_query = "SELECT genre_id FROM song_genres WHERE song_id = $1 ORDER BY genre_id"
+    genres_before = await db.fetch(links_query, song_id)
+    (jazz,) = await fetch_genre_ids(db, slugs=["jazz"])
+
+    resp = await admin_client.put(
+        f"/admin/songs/{song_id}",
+        json={
+            "title": "Rejected update",
+            "artist": "Tester",
+            "youtube_id": "abcDEF12345",
+            "start_time": 30,
+            "release_year": 1991,
+            "genre_ids": [str(jazz), str(uuid4())],
+        },
+    )
+
+    assert resp.status_code == 404, resp.text
+    assert await db.fetchrow("SELECT * FROM songs WHERE id = $1", song_id) == song_before
+    assert await db.fetch(links_query, song_id) == genres_before
+
+
 async def test_update(admin_client, client, db) -> None:
-    rock = await fetch_genre_ids(db, slugs=["rock"])
+    soundtracks = await db.fetchval(
+        "INSERT INTO genres (name, slug) VALUES ('Soundtracks', 'soundtracks') RETURNING id"
+    )
     song_id = await insert_song(db, genre_slugs=["rock"])
     check = {"text": "Test Artist - Test Title\nUpdated Artist - Updated"}
     before = await client.post("/setlists/check", json=check)
@@ -75,11 +136,13 @@ async def test_update(admin_client, client, db) -> None:
             "artist": "Updated Artist",
             "youtube_id": "ZZZZZZZZZZZ",
             "start_time": 5,
-            "genre_ids": [str(rock[0])],
+            "genre_ids": [str(soundtracks)],
         },
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["title"] == "Updated"
+    assert resp.json()["is_soundtrack"] is True
+    assert [g["slug"] for g in resp.json()["genres"]] == ["soundtracks"]
 
     after = await client.post("/setlists/check", json=check)
     assert after.status_code == 200, after.text

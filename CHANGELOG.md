@@ -174,6 +174,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 - 2026-12-12: A delayed buzz can only claim the round the player saw when they tapped. (6d1c473)
 - 2026-12-12: Saved final standings include every verdict and bonus accepted before the game ended or expired. (6d1c473)
+- 2026-12-12: Admin song saves require at least one genre and leave the catalog untouched if a genre cannot be saved. (#501)
 - 2026-12-05: Keyboard focus stays visible above the host setup actions on short screens, and Enter on a genre or decade cannot start a game. (#493)
 - 2026-12-05: Round controls fit on shorter host screens, and ending the game opens Final Results at its heading. (e17c812)
 - 2026-12-05: The Join form announces errors and keeps Join game within reach on short screens after a rejected join or reconnect link. (#494)

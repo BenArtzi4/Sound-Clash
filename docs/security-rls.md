@@ -94,6 +94,7 @@ After a successful **End game**, the console removes the manager token and keeps
 | `cleanup_expired_games` | ❌ | ✅ (called by `pg_cron`, not FastAPI) |
 | `archive_game`          | ❌ | ✅ (internal: called by `end_game` + `cleanup_expired_games`; added in migration 033) |
 | `set_song_availability` | ❌ | ✅ (persists dead-video scan verdicts; called by the admin scan's `commit=true` path; added in migration 045) |
+| `save_catalog_song`     | ❌ | ✅ (writes a song and its genres together for the admin-password-protected create and update endpoints; migration 066 also revokes execution from `PUBLIC` and `authenticated`) |
 | `pick_next_song`        | ❌ | ✅ (internal song picker behind `select_next_song` / `peek_next_song`, which call it as their owner; genre balance updated in migration 056) |
 | `song_artist_keys`      | ❌ | ✅ (pure text helper behind the `songs.artist_keys` generated column; service_role keeps EXECUTE because the admin API and CSV import write songs as it; added in migration 049) |
 | `pick_next_pool_song`   | ❌ | ✅ (internal custom-game picker behind `select_next_song` / `peek_next_song`, which call it as their owner; takes no token; added in migration 060) |

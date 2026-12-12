@@ -126,60 +126,24 @@ def _fetch_song_blocking(client: SupabaseClientLike, song_id: str) -> dict[str, 
     return row
 
 
-def _create_song_blocking(client: SupabaseClientLike, body: SongCreate) -> dict[str, Any]:
-    payload = {
-        "title": body.title,
-        "artist": body.artist,
-        "youtube_id": body.youtube_id,
-        "start_time": body.start_time,
-        "release_year": body.release_year,
-    }
-    with mapped_postgrest_errors():
-        resp = client.table("songs").insert(payload).execute()
-    try:
-        rows = resp.data or []
-        if not rows:
-            raise NotFoundError("song insert returned no row")
-        song_id = str(rows[0]["id"])
-
-        joins = [{"song_id": song_id, "genre_id": str(g)} for g in body.genre_ids]
-        if joins:
-            with mapped_postgrest_errors():
-                client.table("song_genres").insert(joins).execute()
-    finally:
-        # The song write commits even if a later genre write fails.
-        anyio.from_thread.run_sync(reset_catalog_index_cache)
-    return _fetch_song_blocking(client, song_id)
-
-
-def _update_song_blocking(
-    client: SupabaseClientLike, song_id: str, body: SongUpdate
+def _save_song_blocking(
+    client: SupabaseClientLike, song_id: str | None, body: SongCreate | SongUpdate
 ) -> dict[str, Any]:
-    existing = _fetch_song_blocking(client, song_id)
-    payload: dict[str, Any] = {
-        "title": body.title,
-        "artist": body.artist,
-        "youtube_id": body.youtube_id,
-        "start_time": body.start_time,
-        "release_year": body.release_year,
-    }
-    if body.youtube_id != existing["youtube_id"]:
-        # A dead-video verdict (mig 045) belongs to the video, not the song
-        # row: swapping in a new video makes the song playable again now,
-        # instead of staying skipped until the next availability scan.
-        payload["unavailable_at"] = None
     with mapped_postgrest_errors():
-        client.table("songs").update(payload).eq("id", song_id).execute()
-
-    try:
-        client.table("song_genres").delete().eq("song_id", song_id).execute()
-        joins = [{"song_id": song_id, "genre_id": str(g)} for g in body.genre_ids]
-        if joins:
-            with mapped_postgrest_errors():
-                client.table("song_genres").insert(joins).execute()
-    finally:
-        anyio.from_thread.run_sync(reset_catalog_index_cache)
-    return _fetch_song_blocking(client, song_id)
+        resp = client.rpc(
+            "save_catalog_song",
+            {
+                "p_song_id": song_id,
+                "p_title": body.title,
+                "p_artist": body.artist,
+                "p_youtube_id": body.youtube_id,
+                "p_start_time": body.start_time,
+                "p_release_year": body.release_year,
+                "p_genre_ids": [str(genre_id) for genre_id in body.genre_ids],
+            },
+        ).execute()
+    anyio.from_thread.run_sync(reset_catalog_index_cache)
+    return dict(resp.data[0])
 
 
 def _delete_song_blocking(client: SupabaseClientLike, song_id: str) -> None:
@@ -222,7 +186,7 @@ async def get_song(request: Request, song_id: UUID) -> SongPayload:
 @limiter.limit("100/minute")
 async def create_song(request: Request, body: SongCreate) -> SongPayload:
     client = get_supabase_client()
-    row = await anyio.to_thread.run_sync(_create_song_blocking, client, body)
+    row = await anyio.to_thread.run_sync(_save_song_blocking, client, None, body)
     return SongPayload.model_validate(row)
 
 
@@ -230,7 +194,7 @@ async def create_song(request: Request, body: SongCreate) -> SongPayload:
 @limiter.limit("100/minute")
 async def update_song(request: Request, song_id: UUID, body: SongUpdate) -> SongPayload:
     client = get_supabase_client()
-    row = await anyio.to_thread.run_sync(_update_song_blocking, client, str(song_id), body)
+    row = await anyio.to_thread.run_sync(_save_song_blocking, client, str(song_id), body)
     return SongPayload.model_validate(row)
 
 
