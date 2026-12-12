@@ -263,7 +263,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   // "paused", and "ended" once the song has played to its end (back replays
   // its last seconds, the centre button replays it).
   const [transport, setTransport] = useState<"idle" | "playing" | "paused" | "ended">("idle");
-  const [recovery, setRecoveryState] = useState<"blocked" | "stalled" | null>(null);
+  const [recovery, setRecoveryState] = useState<"blocked" | "stalled" | "from-start" | null>(null);
   const recoveryRef = useRef(recovery);
   const setRecovery = useCallback((value: typeof recovery) => {
     recoveryRef.current = value;
@@ -412,12 +412,15 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
         startWatchRef.current = null;
         const player = playerRef.current;
         if (gen !== startWatchGenRef.current || !player || playingFiredRef.current) return;
-        setRecovery("stalled");
         if (document.visibilityState !== "visible" || visibilityChangedAtRef.current > armedAt) {
+          setRecovery("stalled");
           return;
         }
         const loadedFraction = isCurrentVideo() ? player.getVideoLoadedFraction() || 0 : 0;
         const videoId = videoIdRef.current;
+        // Some embeds stall repeatedly at a cue but play from 0:00. Keep the
+        // automatic retry at the cue and let the host choose the earlier start.
+        setRecovery(loadedFraction === 0 && songStartRef.current > 0 ? "from-start" : "stalled");
         const retry = !retriedRef.current && loadedFraction === 0 && videoId !== null;
         onStartStallRef.current?.({
           state: player.getPlayerState(),
@@ -723,7 +726,8 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     if (!player || holdPlayback) return;
     if (recovery) {
       const videoId = videoIdRef.current;
-      if (recoveryRef.current && videoId) loadSong(videoId, songStartRef.current);
+      const action = recoveryRef.current;
+      if (action && videoId) loadSong(videoId, action === "from-start" ? 0 : songStartRef.current);
       return;
     }
     if (transport === "playing") {
@@ -777,7 +781,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       </div>
     );
     if (!controls) return frame;
-    const recoveryLabel = recovery === "blocked" ? "Play song" : "Retry playback";
+    const recoveryLabel = {
+      blocked: "Play song",
+      stalled: "Retry playback",
+      "from-start": "Play from start",
+    };
     const canSeek = transport !== "idle" && !recovery;
     // The host's buttons sit in their own bar next to the frame, never on the
     // picture: YouTube's rules allow nothing of ours in front of the player.
@@ -808,7 +816,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
             disabled={holdPlayback || (transport === "idle" && !recovery)}
             aria-label={
               recovery
-                ? recoveryLabel
+                ? recoveryLabel[recovery]
                 : transport === "ended"
                   ? "Replay the song"
                   : transport === "paused"
@@ -818,7 +826,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
             data-testid={`${testId}-toggle`}
           >
             {recovery ? (
-              <span>{recoveryLabel}</span>
+              <span>{recoveryLabel[recovery]}</span>
             ) : transport === "ended" ? (
               <RewindIcon />
             ) : transport === "paused" ? (

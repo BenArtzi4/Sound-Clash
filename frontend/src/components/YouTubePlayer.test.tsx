@@ -547,14 +547,56 @@ describe("YouTubePlayer load health", () => {
     });
 
     it("keeps watching a new song after an unidentified stale PLAYING event", async () => {
-      const { ref, player } = await mount({ controls: true });
+      const onStartStall = vi.fn();
+      const { ref, player } = await mount({ onStartStall });
       act(() => ref.current?.loadVideoById("liveVIDEO01", 30));
       state(1);
       act(() => ref.current?.loadVideoById("liveVIDEO02", 45));
       player.getPlayerState.mockReturnValue(-1);
       act(() => lastConfig?.events?.onStateChange?.({ data: 1 }));
       await advance(10_000);
-      expect(screen.getByRole("button", { name: "Retry playback" })).toBeEnabled();
+      expect(onStartStall).toHaveBeenCalledWith(
+        expect.objectContaining({ videoId: "liveVIDEO02" }),
+      );
+    });
+
+    it("lets the host play the same song from zero after a no-media cue stall", async () => {
+      const { ref, player, rerender } = await mount({ controls: true });
+      player.getPlayerState.mockReturnValue(-1);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 63));
+      expect(screen.queryByRole("button", { name: "Play from start" })).toBeNull();
+      await advance(10_000);
+      const recover = screen.getByRole("button", { name: "Play from start" });
+      expect(recover).toBeEnabled();
+      expect(player.loadVideoById.mock.calls).toEqual([
+        [{ videoId: "liveVIDEO01", startSeconds: 63 }],
+        [{ videoId: "liveVIDEO01", startSeconds: 63 }],
+      ]);
+
+      rerender(<YouTubePlayer ref={ref} noCover controls holdPlayback />);
+      act(() => ref.current?.pause());
+      expect(recover).toBeDisabled();
+      fireEvent.click(recover);
+      await advance(10_000);
+      expect(player.loadVideoById).toHaveBeenCalledTimes(2);
+
+      rerender(<YouTubePlayer ref={ref} noCover controls />);
+      fireEvent.click(recover);
+      expect(player.loadVideoById).toHaveBeenLastCalledWith({
+        videoId: "liveVIDEO01",
+        startSeconds: 0,
+      });
+      expect(player.unMute).toHaveBeenCalledTimes(3);
+      state(1);
+      expect(recover).toHaveAccessibleName("Pause the song");
+      expect(screen.getByRole("button", { name: "Forward 10 seconds" })).toBeEnabled();
+
+      act(() => ref.current?.loadVideoById("liveVIDEO02", 95));
+      expect(player.loadVideoById).toHaveBeenLastCalledWith({
+        videoId: "liveVIDEO02",
+        startSeconds: 95,
+      });
+      expect(screen.queryByRole("button", { name: "Play from start" })).toBeNull();
     });
 
     it("offers Retry playback after a stalled load and lets the host retry at the cue", async () => {
