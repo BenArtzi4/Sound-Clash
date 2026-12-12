@@ -21,7 +21,12 @@ import { makeActiveGame, makeTeam, resetSupabaseMock, setRpcResponse } from "../
 import type { GameState } from "../lib/types";
 
 function buildState(): GameState {
-  const game = makeActiveGame({ status: "playing", buzzed_team_id: null, round_number: 3 });
+  const game = makeActiveGame({
+    status: "playing",
+    buzzed_team_id: null,
+    round_number: 3,
+    current_round_id: "round-3",
+  });
   const team = makeTeam();
   return { game, teams: new Map([[team.id, team]]), rounds: [], currentRound: null };
 }

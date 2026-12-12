@@ -478,7 +478,7 @@ These core PL/pgSQL functions encode the game's state transitions (plus the hist
 
 | Function | Purpose | Caller |
 |---|---|---|
-| `buzz_in(p_game_code, p_team_id)` | Atomic buzzer lock | Browser via PostgREST (anon) |
+| `buzz_in(p_game_code, p_team_id, p_round_id)` | Atomic buzzer lock scoped to `active_games.current_round_id`; the two-argument overload supports old tabs during rollout | Browser via PostgREST (anon) |
 | `award_attempt(p_game_code, p_round_id, p_correct_title, p_correct_artist, p_wrong, p_manager_token, p_buzz_attempt_id)` | Score the observed buzz (DB derives the +10/+5/−3 magnitudes); round stays open | Browser via PostgREST (`manager_token`) |
 | `release_buzz_lock(p_game_code, p_manager_token, p_buzz_attempt_id)` | "Continue round" — clear the buzzer lock so play resumes | Browser via PostgREST (`manager_token`) |
 | `select_next_song(p_game_code, p_manager_token, p_song_id DEFAULT NULL)` | Close the prior round and open the next on an unplayed song | Browser via PostgREST (`manager_token`) |
@@ -500,8 +500,8 @@ These core PL/pgSQL functions encode the game's state transitions (plus the hist
 | `end_round(p_game_code, p_round_id)` | Close the round (idempotent) | Internal; nothing calls it today (`start_round` closes the prior round itself) |
 | `award_manager_bonus(p_game_code, p_manager_token, p_team_id)` | Fixed +4 to a team, returns its new score | Manager browser |
 | `award_bonus(p_game_code, p_team_id, p_points DEFAULT 4)` | Adds a positive bonus to a team | `award_manager_bonus` and FastAPI |
-| `end_game(p_game_code)` | Archive, then mark game ended | FastAPI |
-| `cleanup_expired_games()` | Archive expiring games, then TTL-sweep | pg_cron |
+| `end_game(p_game_code)` | Archive, then mark game ended under the same per-game lock as score writes and round advances | FastAPI |
+| `cleanup_expired_games()` | Take the per-game lock, recheck expiry, archive, then delete | pg_cron |
 | `archive_game(p_game_code)` | Snapshot a finished game into durable history (idempotent; skips 0-round games) | internal (`end_game`, `cleanup_expired_games`) |
 
 Full bodies, race-correctness arguments, and tests: see **`rpc-functions.md`**.
@@ -555,7 +555,9 @@ db/migrations/
 ├── 060_game_song_pool.sql      -- custom setlists: game_setlists + game_song_pool, pick_next_pool_song, save_game_setlist, game_pool_summary, and the custom-game branch in select_next_song / peek_next_song
 ├── 061_setlist_support_tables.sql -- custom setlists: durable artist_aliases (empty; rows are private) + song_demand, and record_song_demand
 ├── 062_pick_artists.sql        -- Pick artists: durable artist_whole_names (empty; rows are private), artist_game_rule, pickable_credits, list_pickable_artists, artist_pick_status, save_game_artists
-└── 063_rejected_songs.sql      -- durable, initially empty curation rejections
+├── 063_rejected_songs.sql      -- durable, initially empty curation rejections
+├── 064_round_bound_buzz.sql    -- round UUID in the atomic claim; keeps the older overload during rollout
+└── 065_serialize_game_finish.sql -- bonus, game end and archive sweep share the verdict and advance lock
 ```
 
 All migrations are written to be idempotent: `CREATE TABLE IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`, `DROP POLICY IF EXISTS … ; CREATE POLICY …`. Re-running them is safe.

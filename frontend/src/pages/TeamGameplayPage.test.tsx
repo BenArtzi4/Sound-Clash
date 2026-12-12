@@ -545,7 +545,7 @@ describe("TeamGameplayPage", () => {
         JSON.stringify({ id: "team-1", name: "Alice" }),
       );
       setHydrate({
-        game: makeActiveGame({ status: "playing" }),
+        game: makeActiveGame({ status: "playing", current_round_id: "round-1" }),
         teams: [makeTeam({ id: "team-1", name: "Alice" })],
         rounds: [],
       });
@@ -588,7 +588,7 @@ describe("TeamGameplayPage", () => {
       JSON.stringify({ id: "team-1", name: "Alice" }),
     );
     setHydrate({
-      game: makeActiveGame({ status: "playing" }),
+      game: makeActiveGame({ status: "playing", current_round_id: "round-1" }),
       teams: [makeTeam({ id: "team-1", name: "Alice" }), makeTeam({ id: "team-2", name: "Bob" })],
       rounds: [],
     });
@@ -616,7 +616,7 @@ describe("TeamGameplayPage", () => {
       JSON.stringify({ id: "team-1", name: "Alice" }),
     );
     setHydrate({
-      game: makeActiveGame({ status: "playing" }),
+      game: makeActiveGame({ status: "playing", current_round_id: "round-1" }),
       teams: [makeTeam({ id: "team-1" })],
       rounds: [],
     });
@@ -631,6 +631,7 @@ describe("TeamGameplayPage", () => {
     expect(supabaseMock.rpc).toHaveBeenCalledWith("buzz_in", {
       p_game_code: "ABCDEF",
       p_team_id: "team-1",
+      p_round_id: "round-1",
     });
   });
 

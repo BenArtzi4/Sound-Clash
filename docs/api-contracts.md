@@ -606,7 +606,7 @@ The browser gets song metadata only through `game_setlist` and `round_song` (mig
 
 **Body**:
 ```json
-{ "p_game_code": "ABCDEF", "p_team_id": "<team_uuid>" }
+{ "p_game_code": "ABCDEF", "p_team_id": "<team_uuid>", "p_round_id": "<displayed_round_uuid>" }
 ```
 
 **Response 200** (single-row return; PostgREST returns an array):
@@ -617,7 +617,11 @@ The browser gets song metadata only through `game_setlist` and `round_song` (mig
 ```
 
 - `locked: true` → this caller won the lock.
-- `locked: false` → the lock was already held; `locked_team_id` is whoever holds it.
+- `locked: false` with a team ID → that team holds the lock for the requested round.
+- `locked: false` with null lock fields → the request did not claim a lock, including when the round UUID is stale or null.
+- `[]` → the game code has no live row.
+
+The client uses the visible game's `current_round_id` when the player taps. During rollout the legacy two-argument payload still works for already-open tabs. See [the migration order](rpc-functions.md#rollout).
 
 This call must complete in <100ms (RTT to Supabase). Fan-out to other clients via Realtime takes another ~50–100ms.
 

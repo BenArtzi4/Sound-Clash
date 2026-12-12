@@ -61,6 +61,48 @@ async function expectExactlyOneWinner(a: Page, b: Page): Promise<void> {
 }
 
 test.describe("buzzer resilience under dropped Realtime frames", () => {
+  test("a buzz sent from the displayed round cannot claim the next round", async ({ browser }) => {
+    const game = await createGame("rock");
+    const delayed = await joinTeamWithDropControl(browser, game, "Delayed");
+    const fresh = await joinTeamWithDropControl(browser, game, "Fresh");
+    const firstRound = await advanceRound(game);
+    await Promise.all([expectIdle(delayed.page), expectIdle(fresh.page)]);
+    await expect(delayed.page.getByTestId("round-indicator")).toHaveText("R1");
+
+    const rpc = "**/rest/v1/rpc/buzz_in";
+    const send = Promise.withResolvers<void>();
+    await delayed.page.route(rpc, async (route) => {
+      if (route.request().method() === "POST") await send.promise;
+      await route.continue();
+    });
+
+    try {
+      const [press] = await Promise.all([
+        delayed.page.waitForRequest((req) => req.url().endsWith("/rpc/buzz_in") && req.method() === "POST"),
+        delayed.page.getByTestId("buzz").click(),
+      ]);
+      expect(press.postDataJSON().p_round_id).toBe(firstRound.round_id);
+      await advanceRound(game);
+      await expect(fresh.page.getByTestId("round-indicator")).toHaveText("R2");
+
+      const response = delayed.page.waitForResponse((res) => res.request() === press);
+      send.resolve();
+      const result = await response;
+      expect(result.ok()).toBe(true);
+      expect(await result.json()).toEqual([{ locked: false, locked_team_id: null, locked_at: null }]);
+      await expect(delayed.page.getByTestId("round-indicator")).toHaveText("R2");
+      await expectIdle(delayed.page);
+      await expectIdle(fresh.page);
+
+      await fresh.page.getByTestId("buzz").click();
+      await expectExactlyOneWinner(delayed.page, fresh.page);
+      await expect(fresh.page.getByTestId("buzz")).toHaveAttribute("data-tone", "winner");
+    } finally {
+      send.resolve();
+      await delayed.page.unroute(rpc);
+    }
+  });
+
   test("#254 -- every buzzer re-arms via derivation when each round's advance UPDATE is dropped", async ({
     browser,
   }) => {

@@ -17,14 +17,11 @@ Functions live in `db/migrations/005_rpc_functions.sql` (the original five), `db
 The hot path. Called by browsers via PostgREST. <100ms RTT.
 
 ```sql
--- Current body as of migration 041. Migration 035 dropped the dead
--- game_rounds.buzzed_team_id mirror-write (mig 011, for the since-retired
--- award_points), and migration 041 added the EXISTS membership predicate so a
--- team that does not belong to p_game_code can never win the lock (cross-game
--- score-write guard; see security-rls.md §4 and award_bonus's team_not_in_game).
+-- Round-bound overload added in migration 064.
 CREATE OR REPLACE FUNCTION buzz_in(
   p_game_code char(6),
-  p_team_id   uuid
+  p_team_id   uuid,
+  p_round_id  uuid
 )
 RETURNS TABLE(locked boolean, locked_team_id uuid, locked_at timestamptz)
 LANGUAGE plpgsql
@@ -43,6 +40,7 @@ BEGIN
          locked_at      = now()
    WHERE ag.game_code = p_game_code
      AND ag.status = 'playing'
+     AND ag.current_round_id = p_round_id
      AND ag.buzzed_team_id IS NULL
      AND EXISTS (
        SELECT 1 FROM game_teams gt
@@ -53,17 +51,18 @@ BEGIN
   IF FOUND THEN
     RETURN QUERY SELECT true, p_team_id, v_locked_at;
   ELSE
-    -- Lock already held, game not playable, or team not a member of this game;
-    -- return current state so the caller can reconcile its UI.
+    -- Report the winner only for the requested round.
     RETURN QUERY
-    SELECT false, ag.buzzed_team_id, ag.locked_at
+    SELECT false,
+           CASE WHEN ag.current_round_id = p_round_id THEN ag.buzzed_team_id END,
+           CASE WHEN ag.current_round_id = p_round_id THEN ag.locked_at END
       FROM active_games ag
      WHERE ag.game_code = p_game_code;
   END IF;
 END $$;
 
-REVOKE ALL ON FUNCTION buzz_in(char, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION buzz_in(char, uuid) TO anon;
+REVOKE ALL ON FUNCTION buzz_in(char, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION buzz_in(char, uuid, uuid) TO anon, authenticated, service_role;
 ```
 
 The authoritative lock lives on `active_games` (`buzzed_team_id` + `locked_at`). Migration 058 increments `buzz_revision` on each game-row update and enqueues a private Broadcast in the winning transaction when an open round acquires a lock. The same write still produces the Postgres Changes event and the RPC response. If Broadcast fails, the write and response still complete. `game_rounds.buzzed_team_id` is a vestigial nullable column, no longer written by any function (see `data-model.md §4`).
@@ -72,7 +71,7 @@ A `p_team_id` that isn't a member of `p_game_code` (i.e. a team from another gam
 
 ### Race correctness
 
-Postgres MVCC + row-level locking guarantees only one concurrent caller can satisfy `buzzed_team_id IS NULL`. See `realtime-design.md` §4 for the full argument.
+Postgres rechecks both the open lock and the round UUID after a wait on the game row. Only one team wins on the same round, and a queued press cannot take the next round's lock. See [transaction isolation](https://www.postgresql.org/docs/current/transaction-iso.html) and `realtime-design.md` §4.
 
 ### Error semantics
 
@@ -80,7 +79,8 @@ Postgres MVCC + row-level locking guarantees only one concurrent caller can sati
 |---|---|
 | Valid call, lock available | `(locked=true, locked_team_id=<their id>, locked_at=<now>)` |
 | Valid call, lock already held | `(locked=false, locked_team_id=<other team>, locked_at=<earlier>)` |
-| `p_team_id` isn't a member of `p_game_code` (nonexistent, or belongs to another game) | UPDATE matches 0 rows (the `EXISTS` membership predicate fails; mig 041); returns `(locked=false, ...)` with the game's current lock state. A foreign team can't be planted into the lock. **Caller is still responsible** for sending its own team id (frontend reads from its localStorage). |
+| `p_round_id` is stale or NULL | `(locked=false, locked_team_id=null, locked_at=null)` for an existing game. |
+| `p_team_id` isn't a member of `p_game_code` (nonexistent, or belongs to another game) | UPDATE matches 0 rows (the `EXISTS` membership predicate fails; mig 041). The response includes lock information only when the round matches. **Caller is still responsible** for sending its own team id (frontend reads from its localStorage). |
 | `p_game_code` doesn't exist | UPDATE matches 0 rows; SELECT returns 0 rows; PostgREST returns `[]`. Frontend treats as no-op. |
 | Game in `waiting` or `ended` state | Same as "no match"; returns `(locked=false, ...)` if game exists. |
 
@@ -88,37 +88,18 @@ The function does not raise exceptions. All outcomes are encoded in the return v
 
 ### Callers
 
-- Browser team page via `supabase.rpc('buzz_in', { p_game_code, p_team_id })`.
+- The browser team page calls `supabase.rpc('buzz_in', { p_game_code, p_team_id, p_round_id })` with the displayed round UUID at tap time.
 - Phase 3 stress test: `tests/db/test_buzz_in_race.py`.
+
+### Rollout
+
+1. Apply migrations 064 and 065 in order before merging the frontend change. A push to main releases the frontend automatically. Migration 064 requests a schema-cache reload. [PostgREST schema cache](https://docs.postgrest.org/en/stable/references/schema_cache.html)
+2. Verify that PostgREST resolves both named argument sets as anon before releasing the frontend. Both overloads support rollback to the previous frontend.
+3. Keep the two-argument overload for already-open tabs. Those tabs retain their existing behavior until they reload. Retire the compatibility overload in a later migration once old callers have drained.
 
 ### Testing
 
-```python
-# tests/db/test_buzz_in_race.py
-async def test_concurrent_buzz_one_winner(db):
-    game_code = await create_test_game(db, status='playing')
-    team_ids = [await create_test_team(db, game_code) for _ in range(10)]
-
-    results = await asyncio.gather(*[
-        db.rpc('buzz_in', {'p_game_code': game_code, 'p_team_id': tid})
-        for tid in team_ids
-    ])
-
-    winners = [r for r in results if r[0]['locked']]
-    assert len(winners) == 1, f"Expected 1 winner, got {len(winners)}"
-
-async def test_buzz_when_no_game(db):
-    result = await db.rpc('buzz_in', {'p_game_code': 'NOPE12', 'p_team_id': uuid4()})
-    assert result == []  # PostgREST empty array
-
-async def test_buzz_when_game_waiting(db):
-    game_code = await create_test_game(db, status='waiting')
-    team_id = await create_test_team(db, game_code)
-    result = await db.rpc('buzz_in', {'p_game_code': game_code, 'p_team_id': team_id})
-    assert result[0]['locked'] is False
-```
-
-Phase 3 exit criterion: the race test passes 100 consecutive runs without a single failure.
+`tests/db/test_buzz_in_edge_cases.py` waits for an old-round claim to block on a round advance and checks that it returns no winner after the advance commits. The 100-run stress gate exercises the three-argument overload with ten contenders and checks that exactly one wins and all nine losers see the same winner.
 
 ## 2. `start_round`: manager advances to next song
 
@@ -858,7 +839,7 @@ Not idempotent by design: a second call raises `setlist_exists`, as §3i does.
 
 ## 3a. `award_bonus`: host-discretion bonus to a chosen team
 
-Added in migration 014. Independent of round state and the buzz lock; the host picks any team in the game and grants a positive number of points (default 4). Does not touch `game_rounds`. Called by FastAPI (`POST /games/{code}/bonus`). Not exposed to anon.
+Added in migration 014. The host picks any team in the game and grants a positive number of points (default 4). The bonus is independent of round state and the buzz lock. Migration 065 makes the service-role function acquire the per-game advisory lock before reading the status or updating the team score. Both the direct `award_manager_bonus` path and the FastAPI compatibility path use this function.
 
 ```sql
 CREATE OR REPLACE FUNCTION award_bonus(
@@ -891,7 +872,7 @@ Not idempotent. Each call adds `p_points` to the team's score. The host is expec
 
 ## 4. `end_game`: manager ends the game
 
-Called by FastAPI (`POST /games/{code}/end`). Not exposed to anon. As of migration 033 it also snapshots the game into durable history (`archive_game`, §5a) before flipping the status.
+FastAPI (`POST /games/{code}/end`) calls this service-role function. It snapshots the game into durable history (`archive_game`, §5a) before flipping the status. Migration 065 acquires the same per-game transaction lock as verdicts, bonuses and round advances before reading the game. If one of those actions commits first, the archive includes its result. If End game commits first, the waiting action reads the ended state and rejects the change.
 
 ```sql
 CREATE OR REPLACE FUNCTION end_game(p_game_code char(6))
@@ -904,8 +885,9 @@ DECLARE
   v_ended_at timestamptz;
   v_status   text;
 BEGIN
-  SELECT status, ended_at INTO v_status, v_ended_at
-    FROM active_games WHERE game_code = p_game_code;
+  PERFORM pg_advisory_xact_lock(194784, hashtext(p_game_code::text));
+
+  SELECT status INTO v_status FROM active_games WHERE game_code = p_game_code;
 
   IF NOT FOUND THEN
     RAISE EXCEPTION 'game_not_found' USING ERRCODE = 'P0002';
@@ -952,41 +934,11 @@ Writes the durable history snapshot via `archive_game` (§5a) in the same transa
 
 ## 5. `cleanup_expired_games`: pg_cron sweeper
 
-Called by `pg_cron` hourly. Not exposed to anyone else.
-
-```sql
-CREATE OR REPLACE FUNCTION cleanup_expired_games()
-RETURNS integer  -- number of games deleted
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_count integer;
-BEGIN
-  -- Archive every expiring game to durable history before deleting (mig 033).
-  -- archive_game is idempotent and skips 0-round games, so games already
-  -- archived by end_game are no-oped and abandoned-but-played games are caught.
-  PERFORM archive_game(ag.game_code)
-     FROM active_games ag
-    WHERE ag.expires_at < now();
-
-  WITH deleted AS (
-    DELETE FROM active_games
-     WHERE expires_at < now()
-    RETURNING 1
-  )
-  SELECT count(*) INTO v_count FROM deleted;
-
-  RETURN v_count;
-END $$;
-
-REVOKE ALL ON FUNCTION cleanup_expired_games() FROM PUBLIC;
-```
+The hourly `pg_cron` job calls the service-role function `cleanup_expired_games()`, which returns the number of games deleted. [Migration 065](../db/migrations/065_serialize_game_finish.sql)
 
 ### Behaviour
 
-Archives every expiring game into durable history (`archive_game`, §5a), then deletes every `active_games` row whose `expires_at` has passed. `game_teams` and `game_rounds` cascade-delete via FK (defined in `data-model.md`). The archive + delete run in one transaction, so a game is never deleted without first being archived (a 0-round game is simply skipped by the archiver and deleted).
+For each candidate, the sweep takes the same per-game advisory lock as End game and rechecks `expires_at` under a game-row lock. A committed extension keeps the game out of the archive. For a game that is still expired, the sweep holds both locks through `archive_game` (§5a) and deletes the game in the same transaction. Teams and rounds cascade-delete. The snapshot includes any verdict, bonus, or advance that committed first. Waiting actions see a missing game or round after the sweep commits. The archiver skips 0-round games and reuses an existing end-game snapshot.
 
 ### Schedule
 

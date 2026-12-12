@@ -47,6 +47,7 @@ export function useBuzzer(
 
   const realtimeLock = gameState?.game.buzzed_team_id ?? null;
   const roundNumber = gameState?.game.round_number;
+  const roundId = gameState?.game.current_round_id;
   // Authoritative Realtime state always wins; the provisional guess only fills
   // the gap before the first UPDATE for this round's lock lands.
   const effectiveLock = realtimeLock ?? provisionalLock;
@@ -59,7 +60,7 @@ export function useBuzzer(
   useEffect(() => {
     authorityEpoch.current += 1;
     setProvisionalLock(null);
-  }, [gameCode, isPlaying, realtimeLock, roundNumber]);
+  }, [gameCode, isPlaying, realtimeLock, roundId]);
 
   // If both the lock and release were missed (#261), the provisional lock
   // expires so the button re-arms even without an authoritative change.
@@ -70,7 +71,7 @@ export function useBuzzer(
   }, [provisionalLock]);
 
   const buzz = useCallback(async () => {
-    if (inFlightRef.current || isLocked || !isPlaying) return;
+    if (inFlightRef.current || isLocked || !isPlaying || !roundId) return;
     inFlightRef.current = true;
     const epochAtPress = authorityEpoch.current;
     setIsBuzzing(true);
@@ -84,6 +85,7 @@ export function useBuzzer(
         supabase.rpc("buzz_in", {
           p_game_code: gameCode,
           p_team_id: teamId,
+          p_round_id: roundId,
         }),
       );
       // Wrap in the shared RpcError so the buzz path throws the same error
@@ -107,7 +109,7 @@ export function useBuzzer(
       inFlightRef.current = false;
       setIsBuzzing(false);
     }
-  }, [gameCode, teamId, roundNumber, isLocked, isPlaying]);
+  }, [gameCode, teamId, roundId, roundNumber, isLocked, isPlaying]);
 
   return { buzz, isBuzzing, isLocked, lockedByMe, lockedTeamId: effectiveLock, error };
 }
