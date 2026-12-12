@@ -516,6 +516,50 @@ describe("ManagerConsolePage", () => {
     });
   });
 
+  it("frees the host's Play once the held buzz has nothing left to claim", async () => {
+    const lockedGame = makeActiveGame({
+      status: "playing",
+      round_number: 1,
+      current_round_id: "r1",
+      buzzed_team_id: "t1",
+      buzz_attempt_id: 1,
+    });
+    setHydrate({
+      game: lockedGame,
+      teams: [makeTeam({ id: "t1", name: "Team 1" })],
+      rounds: [makeRound({ id: "r1", round_number: 1, title_claimed_by: "t1" })],
+    });
+    renderConsole();
+    await act(async () => {
+      await fireSubscribed();
+    });
+    // The artist is still open: the song stays paused for the answer.
+    expect(playerHold).toEqual([true]);
+    expect(handle(0).pause).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      fireRound(
+        makePayload<GameRound>("game_rounds", "UPDATE", {
+          new: makeRound({
+            id: "r1",
+            round_number: 1,
+            title_claimed_by: "t1",
+            artist_claimed_by: "t1",
+          }),
+        }),
+      );
+    });
+    // Both claimed and the team still on the floor: the host may play the
+    // song, but nothing plays it for them and nothing pauses it again.
+    expect(playerHold).toEqual([false]);
+    expect(handle(0).pause).toHaveBeenCalledTimes(1);
+    expect(handle(0).play).not.toHaveBeenCalled();
+    expect(screen.getByTestId("continue-round")).toBeEnabled();
+    await act(async () => {
+      await Promise.resolve();
+    });
+  });
+
   it("disables Start until player is ready", async () => {
     setHydrate({
       game: makeActiveGame({ status: "waiting" }),
@@ -975,6 +1019,23 @@ describe("ManagerConsolePage", () => {
     // explicitly advances with Next round — same as a non-soundtrack round
     // where both title + artist were claimed. No auto-unlock, no auto-resume.
     expect(releaseBuzzLockDirect).not.toHaveBeenCalled();
+    expect(lastHandle?.play).not.toHaveBeenCalled();
+    // Once Realtime shows both tokens claimed, the host may play it again.
+    expect(playerHold).toEqual([true]);
+    act(() => {
+      fireRound(
+        makePayload<GameRound>("game_rounds", "UPDATE", {
+          new: makeRound({
+            id: "r1",
+            round_number: 1,
+            song_id: "song-S",
+            title_claimed_by: "t1",
+            artist_claimed_by: "t1",
+          }),
+        }),
+      );
+    });
+    expect(playerHold).toEqual([false]);
     expect(lastHandle?.play).not.toHaveBeenCalled();
   });
 

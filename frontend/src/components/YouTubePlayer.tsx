@@ -1,4 +1,12 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { startPlayerInit } from "../lib/telemetry";
 import { ForwardIcon, PauseIcon, PlayIcon, RewindIcon } from "./icons";
 import styles from "./YouTubePlayer.module.css";
@@ -46,10 +54,12 @@ interface Props {
   // last 10 s, the centre button replays it from its start point and forward
   // is off.
   controls?: boolean;
-  // Disable Play during a round change or while a team holds the floor.
-  // Wrong and Continue round resume a buzz pause. Back / forward still move
-  // the paused song, and it stays paused. After the end, back only picks the
-  // point Wrong / Continue round start it from.
+  // Disable Play during a round change or while a team holds the floor with
+  // something left to claim. Wrong and Continue round resume a buzz pause.
+  // Back / forward still move the paused song, and it stays paused. After the
+  // end, back only picks the point Wrong / Continue round start it from. While
+  // it is set, a start from YouTube's own picture (a tap on the video) is
+  // paused again; once it is off, that start is the host's play.
   holdPlayback?: boolean;
   hideOverlay?: boolean;
   // When true, keep the cover visible even while the video is loaded (used by
@@ -306,6 +316,12 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     onStartStallRef.current = onStartStall;
     onEarlyPauseRef.current = onEarlyPause;
   });
+  // For onStateChange. A layout effect, so a buzz that sets the hold has
+  // updated it before the parent's own layout effect pauses the song.
+  const holdPlaybackRef = useRef(holdPlayback);
+  useLayoutEffect(() => {
+    holdPlaybackRef.current = holdPlayback;
+  });
 
   // PLAYING-detection state for the song-start measurement. `playingFiredRef`
   // dedupes the two sources (onStateChange + poll) so onPlaying fires once per
@@ -543,7 +559,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
           onStateChange: (event) => {
             if (cancelled || !isCurrentVideo(event.data === YT_STATE_PLAYING)) return;
             if (event.data === YT_STATE_PLAYING) {
-              if (appPauseRef.current && !hostPausedRef.current) {
+              // A start during the app's pause: a load that was already on its
+              // way, or the host tapping YouTube's own picture (controls=0
+              // still plays on a tap). While the console holds playback, the
+              // pause wins; once it lets go, the start is the host's play.
+              if (appPauseRef.current && !hostPausedRef.current && holdPlaybackRef.current) {
                 playerRef.current?.pauseVideo();
                 return;
               }

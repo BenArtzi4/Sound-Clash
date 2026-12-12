@@ -431,8 +431,9 @@ export function useScoring(
   // both flags at once sums to 15 points via the existing award_attempt
   // function -- no SQL change needed. Both tokens claim together; nothing more
   // can be scored on this round, so we let it sit in the fully-scored state
-  // (lock held, player paused) and wait for the manager's "Next round" click,
-  // mirroring how a regular round behaves once both title + artist are claimed.
+  // (lock held, player paused until the host plays it) and wait for the
+  // manager's "Next round" click, mirroring how a regular round behaves once
+  // both title + artist are claimed.
   async function handleCorrectSoundtrack() {
     if (titleInFlightRef.current === attemptId || artistInFlightRef.current === attemptId) return;
     if (!state?.currentRound || !managerToken) return;
