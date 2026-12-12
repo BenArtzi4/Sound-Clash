@@ -337,15 +337,19 @@ auto-pickers (`select_next_song`'s random path and `peek_next_song`) skip flagge
 a confirmed-dead video never reaches a round; the explicit `p_song_id` override is
 deliberately not filtered (a host forcing a specific song is a deliberate act).
 
-Written only by the service-role-only `set_song_availability` RPC, called by
+Scan verdicts are written by the service-role-only `set_song_availability` RPC, called by
 `POST /admin/songs/check-availability` with `commit=true`: a `404`/`403`/`401` verdict flags
 a song (only if currently `NULL` — the timestamp records *first noticed*, and re-scans don't
 rewrite it), a `200` clears it back to `NULL` (a restored/transient video becomes eligible
 again), and an ambiguous verdict (`400`/`429`/`5xx`/timeout, or any page where the canary
-video also failed) never writes. Updating a song
-with a **different** `youtube_id` via the admin CRUD also clears the flag — the verdict
-belongs to the video, not the song row. The flag is metadata, not deletion: the song stays
-in the catalog and the admin list, and self-heals when the video comes back.
+video also failed) never writes. A successful admin update with a **different**
+`youtube_id` clears the flag in the same transaction as the song and genre changes.
+
+### Single-song catalog writes
+
+The admin create and update endpoints use the service-role-only `save_catalog_song`
+RPC (migration 066). It writes `songs` and `song_genres` together and requires at
+least one genre. If a genre link fails, PostgreSQL rolls back the whole save.
 
 ### `active_games.game_code`
 
@@ -557,7 +561,8 @@ db/migrations/
 ├── 062_pick_artists.sql        -- Pick artists: durable artist_whole_names (empty; rows are private), artist_game_rule, pickable_credits, list_pickable_artists, artist_pick_status, save_game_artists
 ├── 063_rejected_songs.sql      -- durable, initially empty curation rejections
 ├── 064_round_bound_buzz.sql    -- round UUID in the atomic claim; keeps the older overload during rollout
-└── 065_serialize_game_finish.sql -- bonus, game end and archive sweep share the verdict and advance lock
+├── 065_serialize_game_finish.sql -- bonus, game end and archive sweep share the verdict and advance lock
+└── 066_atomic_catalog_edits.sql -- save_catalog_song() writes a song and its genres together
 ```
 
 All migrations are written to be idempotent: `CREATE TABLE IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`, `DROP POLICY IF EXISTS … ; CREATE POLICY …`. Re-running them is safe.

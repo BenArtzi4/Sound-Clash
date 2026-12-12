@@ -13,6 +13,7 @@ surfaces error shapes that ``app.db.errors.map_postgrest_error`` understands
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 import uuid as _uuid
 from dataclasses import dataclass
@@ -406,6 +407,11 @@ class _Rpc:
     def execute(self) -> FakeResponse:
         conn = self._fake._connect()
         try:
+            self._fake._runner.run(
+                conn.set_type_codec(
+                    "jsonb", schema="pg_catalog", encoder=json.dumps, decoder=json.loads
+                )
+            )
             param_names = list(self._params.keys())
             named_args = ", ".join(
                 f"{name} := ${i + 1}" for i, name in enumerate(param_names)

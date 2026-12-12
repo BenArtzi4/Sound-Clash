@@ -1162,6 +1162,20 @@ nothing and counts zero.
   anon/authenticated (an anon grant would let anyone bury the whole catalog) and GRANTs
   it to service_role, per the migration-020 pattern.
 
+## 5e. `save_catalog_song` for single-song admin writes
+
+Migration 066 adds `save_catalog_song(p_song_id uuid, p_title text, p_artist text,
+p_youtube_id text, p_start_time integer, p_release_year integer, p_genre_ids uuid[])`.
+Pass `NULL` for `p_song_id` to create a song, or an existing song ID to update it.
+The update replaces the genre links and clears `unavailable_at` only when the YouTube ID changes.
+The function returns one row with the saved fields, genre metadata, and derived `is_soundtrack`.
+
+The function rejects a null or empty genre array with `22023` and a missing update
+target with `P0002`. Foreign-key and uniqueness violations roll back both the song
+write and its genre links. The function runs with the caller's table privileges.
+Migration 066 grants execution to `service_role` and revokes it from `PUBLIC`,
+`anon`, and `authenticated`.
+
 ## 6. Function ↔ Caller Reference Matrix
 
 | Function | Anon callable? | Service role callable? | Called by |
@@ -1192,6 +1206,7 @@ nothing and counts zero.
 | `cleanup_expired_games` | ❌ | ✅ | pg_cron (hourly), manual ops |
 | `archive_game` | ❌ | ✅ | Internal call from `end_game` + `cleanup_expired_games`. No HTTP caller. |
 | `set_song_availability` | ❌ | ✅ | FastAPI POST /admin/songs/check-availability with `commit=true` |
+| `save_catalog_song` | ❌ | ✅ | FastAPI POST /admin/songs and PUT /admin/songs/{id} |
 | `create_team_secret` | ❌ | ✅ | Trigger only (`AFTER INSERT` on `game_teams`). No HTTP caller. Team rejoin is a FastAPI endpoint, not an anon RPC. |
 
 `buzz_in` checks the game code. Seven manager RPCs check the per-game token (migration 060 added `game_pool_summary`). The five read-only RPCs without a token return catalog counts, song metadata scoped to a game, or artist names and a coarse ready level (migration 062).

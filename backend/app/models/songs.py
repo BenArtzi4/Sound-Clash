@@ -47,7 +47,7 @@ class SongCreate(BaseModel):
     youtube_id: YouTubeId
     start_time: int = Field(default=0, ge=0)
     release_year: ReleaseYear | None = None
-    genre_ids: list[UUID] = Field(default_factory=list, min_length=1)
+    genre_ids: list[UUID] = Field(min_length=1)
 
 
 class SongUpdate(BaseModel):
@@ -58,7 +58,7 @@ class SongUpdate(BaseModel):
     youtube_id: YouTubeId
     start_time: int = Field(default=0, ge=0)
     release_year: ReleaseYear | None = None
-    genre_ids: list[UUID] = Field(default_factory=list, min_length=1)
+    genre_ids: list[UUID] = Field(min_length=1)
 
 
 class SongList(BaseModel):
