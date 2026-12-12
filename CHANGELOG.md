@@ -172,7 +172,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
-- 2026-12-12: Once a team has the song and the artist (or a soundtrack round's Correct), the host can play the song again and it keeps playing; a tap on the video used to stop it again within a second. (#TBD)
+- 2026-12-12: Once a team has the song and the artist (or a soundtrack round's Correct), the host can play the song again and it keeps playing; a tap on the video used to stop it again within a second. (PR #505)
 - 2026-12-12: Older phones, tablets and TV browsers can create and join games and start rounds again; on them these steps failed at once, every time. (PR #502)
 - 2026-12-12: When YouTube stalls at a song's cue, the host can choose **Play from start** to hear the same song in the current round. (719f6d3)
 - 2026-12-12: A delayed buzz can only claim the round the player saw when they tapped. (6d1c473)
