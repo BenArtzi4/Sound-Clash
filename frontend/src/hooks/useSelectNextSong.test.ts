@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../lib/supabase", async () => {
   const mod = await import("../test/supabaseMock");
@@ -8,6 +8,7 @@ vi.mock("../lib/supabase", async () => {
 import { selectNextSongDirect } from "./useSelectNextSong";
 import { RpcError } from "./useManagerActions";
 import { resetSupabaseMock, setRpcResponse, supabaseMock } from "../test/supabaseMock";
+import { removeAbortSignalTimeout } from "../test/oldEngine";
 
 const TOKEN = "11111111-1111-1111-1111-111111111111";
 
@@ -88,6 +89,73 @@ describe("selectNextSongDirect", () => {
     } finally {
       timeout.mockRestore();
     }
+  });
+
+  // AbortSignal.timeout is missing before Chrome 103, Safari 16 and Firefox 100.
+  describe("on an engine without AbortSignal.timeout", () => {
+    let restoreTimeout: () => void = () => undefined;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      restoreTimeout = removeAbortSignalTimeout();
+    });
+
+    afterEach(() => {
+      restoreTimeout();
+      vi.useRealTimers();
+      // Drop a queued mockReturnValueOnce a failed test never used, so it
+      // cannot leak into the next test.
+      supabaseMock.rpc.mockReset();
+    });
+
+    it("sends the round request with a live signal and leaves no timer behind", async () => {
+      setRpcResponse({ data: [row()], error: null });
+      const result = await selectNextSongDirect("ABCDEF", TOKEN, 0);
+      expect(result.round_number).toBe(1);
+      const withSignal = supabaseMock.rpc.mock.results[0]?.value.abortSignal as unknown as {
+        mock: { calls: [AbortSignal][] };
+      };
+      const passed = withSignal.mock.calls[0]?.[0];
+      expect(passed).toBeInstanceOf(AbortSignal);
+      expect(passed?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    // postgrest-js resolves an aborted request with an error whatever the
+    // abort reason was, so this covers engines that drop the reason too.
+    it("still gives up after 10 s and reports the round timeout", async () => {
+      const unanswered = new Promise<{ data: unknown; error: { message: string } | null }>(
+        () => undefined,
+      );
+      supabaseMock.rpc.mockReturnValueOnce(
+        Object.assign(unanswered, {
+          abortSignal: (signal: AbortSignal) =>
+            new Promise<{ data: unknown; error: { message: string } | null }>((resolve) => {
+              signal.addEventListener("abort", () =>
+                resolve({
+                  data: null,
+                  error: { message: "AbortError: The user aborted a request." },
+                }),
+              );
+            }),
+        }),
+      );
+      let outcome: unknown = "pending";
+      const settled = selectNextSongDirect("ABCDEF", TOKEN, 0).then(
+        () => {
+          outcome = "resolved";
+        },
+        (err: unknown) => {
+          outcome = err;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(outcome).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      await settled;
+      expect(outcome).toBeInstanceOf(RpcError);
+      expect((outcome as Error).message).toMatch(/round response timed out/i);
+    });
   });
 
   it("throws RpcError when the pool is exhausted (no_more_songs)", async () => {

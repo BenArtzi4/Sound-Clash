@@ -22,6 +22,7 @@ import {
   updateSong,
 } from "./api";
 import type { SongWritePayload } from "./types";
+import { rejectOnAbort, removeAbortSignalTimeout } from "../test/oldEngine";
 
 // listGenres reads genres straight from Supabase (no Render cold start), so we
 // mock the supabase client's `from("genres").select(...).order(...)` chain.
@@ -326,6 +327,110 @@ describe("api - public routes", () => {
       status: 400,
     });
   });
+});
+
+// AbortSignal.timeout is missing before Chrome 103, Safari 16 and Firefox 100.
+// The three timed POSTs must still send their request there, and still give up
+// after 45 s with the same friendly, retryable error as on newer engines.
+describe("api - timed requests on engines without AbortSignal.timeout", () => {
+  const TEAM = {
+    id: "t1",
+    game_code: "ABCDEF",
+    name: "Alice",
+    score: 0,
+    joined_at: "2026-05-05T12:00:00Z",
+  };
+  const CREATED = {
+    game_code: "ABCDEF",
+    status: "waiting",
+    selected_genres: [],
+    selected_decades: [],
+    started_at: "2026-05-05T12:00:00Z",
+    expires_at: "2026-05-05T16:00:00Z",
+    manager_token: "11111111-1111-1111-1111-111111111111",
+  };
+  const CHECKED = {
+    lines_total: 1,
+    ready: [],
+    not_found: [],
+    list_songs: 0,
+    same_artist_songs: 0,
+    pool_size: 0,
+  };
+  const CALLS = [
+    { name: "joinTeam", run: () => joinTeam("ABCDEF", "Alice"), answer: TEAM },
+    {
+      name: "createGame",
+      run: () => createGame({ selected_genres: ["g1"], selected_decades: [] }),
+      answer: CREATED,
+    },
+    { name: "checkSetlist", run: () => checkSetlist("Queen - A"), answer: CHECKED },
+  ];
+  // Chrome 98-102 reject the request with the abort reason (a TimeoutError);
+  // older engines ignore the reason and reject with an AbortError.
+  const TIMEOUT_CASES = CALLS.flatMap((call) => [
+    { ...call, engine: "abort reason kept", oldEngine: false },
+    { ...call, engine: "AbortError only", oldEngine: true },
+  ]);
+
+  let restoreTimeout: () => void = () => undefined;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    restoreTimeout = removeAbortSignalTimeout();
+  });
+
+  afterEach(() => {
+    restoreTimeout();
+    vi.useRealTimers();
+  });
+
+  it.each(CALLS)(
+    "$name sends its request with a live signal and leaves no timer behind",
+    async ({ run, answer }) => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, answer));
+      await expect(run()).resolves.toEqual(answer);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      expect(init.signal?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it.each(CALLS)("$name clears its timer when the request fails early", async ({ run }) => {
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(run()).rejects.toThrow("Failed to fetch");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(TIMEOUT_CASES)(
+    "$name gives up after 45 s with the friendly timeout error ($engine)",
+    async ({ run, oldEngine }) => {
+      fetchMock.mockImplementationOnce((_url: string, init: RequestInit) =>
+        rejectOnAbort(init.signal, { oldEngine }),
+      );
+      let outcome: unknown = "pending";
+      const settled = run().then(
+        () => {
+          outcome = "resolved";
+        },
+        (err: unknown) => {
+          outcome = err;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(44_999);
+      expect(outcome).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      await settled;
+      expect(outcome).toBeInstanceOf(ApiError);
+      expect(outcome).toMatchObject({
+        code: "timeout",
+        status: 0,
+        message: "This is taking longer than usual. Please try again.",
+      });
+    },
+  );
 });
 
 describe("api - manager-token routes", () => {

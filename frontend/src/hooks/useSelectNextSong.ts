@@ -13,6 +13,7 @@
 import { supabase } from "../lib/supabase";
 import { tracedRpc } from "../lib/telemetry";
 import { RpcError, throwOnRpcError } from "../lib/rpcError";
+import { timeoutSignal } from "../lib/timeoutSignal";
 import type { SelectSongResponse } from "../lib/types";
 
 const SELECT_TIMEOUT_MS = 10_000;
@@ -36,7 +37,8 @@ export async function selectNextSongDirect(
   expectedRound: number,
   songId?: string,
 ): Promise<SelectSongResponse> {
-  const signal = AbortSignal.timeout(SELECT_TIMEOUT_MS);
+  // lib/timeoutSignal.ts also covers engines without AbortSignal.timeout.
+  const { signal, clear } = timeoutSignal(SELECT_TIMEOUT_MS);
   const { data, error } = await tracedRpc(
     "select_next_song",
     { game_code: gameCode, pick_path: songId ? "peek" : "fallback" },
@@ -49,7 +51,8 @@ export async function selectNextSongDirect(
           p_expected_round: expectedRound,
         })
         .abortSignal(signal),
-  );
+  ).finally(clear);
+  // Whatever the engine's abort error looks like, the signal says it was ours.
   if (error && signal.aborted)
     throw new RpcError(
       "Round response timed out. Check the current round before trying Next round.",

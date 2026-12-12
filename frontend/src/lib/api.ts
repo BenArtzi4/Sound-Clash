@@ -1,6 +1,7 @@
 import { env } from "./env";
 import { supabase } from "./supabase";
 import { tracedFetch } from "./telemetry";
+import { timeoutSignal } from "./timeoutSignal";
 import type {
   ApiErrorBody,
   AwardBonusRequest,
@@ -36,7 +37,7 @@ interface RequestOptions {
   managerToken?: string;
   adminPassword?: string;
   body?: unknown;
-  // Abort the request after this many ms via AbortSignal.timeout. Scoped to the
+  // Abort the request after this many ms (lib/timeoutSignal.ts). Scoped to the
   // cold-start-prone Render POSTs (create game, check a list, join team) so a
   // request that never returns surfaces as a retryable error instead of
   // hanging the submit button forever. 45s sits above the ~30s cold-start
@@ -84,12 +85,15 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
     body = JSON.stringify(opts.body);
   }
 
+  // lib/timeoutSignal.ts also covers engines without AbortSignal.timeout. The
+  // deadline covers reading the body too, so the timer is cleared after that.
+  const timeout = opts.timeoutMs !== undefined ? timeoutSignal(opts.timeoutMs) : undefined;
   const doFetch = (): Promise<Response> =>
     fetch(`${env.VITE_API_URL}${path}`, {
       method,
       headers,
       body,
-      signal: opts.timeoutMs !== undefined ? AbortSignal.timeout(opts.timeoutMs) : undefined,
+      signal: timeout?.signal,
     });
   // Trace every REST call except the frequent /health warm-up pings (they'd
   // drown out the meaningful create/join/bonus/end latencies). The route is
@@ -101,8 +105,9 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
         ? await doFetch()
         : await tracedFetch(method, normalizeRoute(method, path), doFetch);
   } catch (err) {
-    // AbortSignal.timeout() rejects the fetch with a TimeoutError DOMException
-    // (older engines surface AbortError). Convert it to a friendly, retryable
+    timeout?.clear();
+    // A timed-out request rejects with a TimeoutError DOMException (engines
+    // before Chrome 98 surface AbortError). Convert it to a friendly, retryable
     // ApiError so the caller shows "please try again" and re-enables its submit
     // button instead of propagating a raw DOMException string.
     if (err instanceof DOMException && (err.name === "TimeoutError" || err.name === "AbortError")) {
@@ -112,10 +117,11 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
   }
 
   if (response.status === 204) {
+    timeout?.clear();
     return undefined as T;
   }
 
-  const text = await response.text();
+  const text = await response.text().finally(() => timeout?.clear());
   const parsed: unknown = text.length > 0 ? JSON.parse(text) : null;
 
   if (!response.ok) {
