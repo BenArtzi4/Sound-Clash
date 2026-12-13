@@ -78,9 +78,13 @@ FROM public.rejected_songs
 WHERE artist = 'Example Artist' AND title = 'Example Track';
 ```
 
-The review workbench saves its own decisions in the batch file. Use the SQL
-step to record new explicit rejections in the durable table. The weekly
-catalog backup currently excludes this table.
+The review workbench saves its own decisions in the batch file. After a
+review, `requests/gen_rejected.py` (run from the batch folder) turns the
+rejected cards into `rejected_<batch>.sql` for this table, with a read-only
+`verify_rejected_<batch>.sql`; a maintainer applies it with their linked
+Supabase CLI (the `add-songs` skill, step 12). Use the SQL step above for a
+single rejection outside a review. The table stores artist and title only, no
+video link. The weekly catalog backup currently excludes this table.
 
 ## The review page
 
