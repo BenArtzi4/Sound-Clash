@@ -119,6 +119,12 @@ before and not approved") and you ask the maintainer.
     - Verify: `supabase db query --linked -f "<abs $B>/verify_<batch>.sql" > <abs $B>/_dumps/verify_result.json`,
       then from `$B`: `$P ../../requests/gen_upload.py approved-songs-<batch folder>.csv --check _dumps/verify_result.json`.
       It must print `mismatches 0` and every id must be present.
+    - **Record the rejections** (a second production write: apply it only when the user says to record
+      them): from `$B`, `$P ../../requests/gen_rejected.py` → `rejected_<batch>.sql` (artist + title of
+      every card they rejected; the table has no link column, by the maintainer's choice) and
+      `verify_rejected_<batch>.sql`. Apply with `supabase db query --linked -f "<abs $B>/rejected_<batch>.sql"`,
+      then the verify file must return `batch_rows_present` = `batch_rows_expected`. If the script reports
+      undecided cards, ask whether they count as rejected before writing them.
     - Picker: `supabase db query --linked -f "<abs repo>/tools/song-curation/audit/picker_check.sql"` must
       return `SELFCHECK_DONE_ROLLBACK ... not_served=0` (every playable song can come up in a game), then
       `select count(*) from active_games where game_code='ZZAUD1'` must be 0.

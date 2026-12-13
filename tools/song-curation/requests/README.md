@@ -20,6 +20,7 @@ gitignored) and read/write their data there. This folder only holds code.
 | `table.py` | `candidates.js` → `_dumps/table.txt`, one line per card, for the mandatory eyeball pass before the review. |
 | `decisions_to_csv.py` | `decisions.json` + `candidates.js` → `approved-songs-<batch>.csv`, byte-identical to the page's Export button (for when the maintainer clicked but didn't export). |
 | `gen_upload.py` | after the review: approved CSV → idempotent `upload_<batch>.sql` + read-only `verify_<batch>.sql` + `playtest_songs.json`; `--check <result.json>` compares the verify output with the CSV row by row. Never connects to a database itself. |
+| `gen_rejected.py` | after the review: `decisions.json` + `candidates.js` → idempotent `rejected_<batch>.sql` (artist + title of every rejected card, for the `rejected_songs` table) + read-only `verify_rejected_<batch>.sql`. Never connects to a database itself. |
 | `finalize.py` | `research/*.json` + gateway cache → `candidates.js` (review-page format). Re-checks every video is playable/embeddable/allowed in IL, promotes a verified alternative if the main pick fails, drops catalog/batch duplicates, adds the heat strip + suggested start, flags low views / long videos / same-title conflicts / low confidence, turns `maybe_meant` guesses into their own cards, and flags songs or whole artists that earlier batches offered and the maintainer never approved. |
 
 The catalog snapshot (`_dumps/catalog_raw.json`, columns `title, artist,
