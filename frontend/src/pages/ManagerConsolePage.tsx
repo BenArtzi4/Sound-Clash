@@ -311,6 +311,12 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     pendingArtist === game.buzz_attempt_id;
   const wrongActionDisabled = !canJudge || pendingWrong === game.buzz_attempt_id;
   const continueDisabled = !canJudge || pendingContinue === game.buzz_attempt_id;
+  // A buzz keeps the song paused while the team answers. Once the song and the
+  // artist are both claimed (a soundtrack round's Correct claims both), there
+  // is nothing left to answer: the host may play the song again, though the
+  // team keeps the floor until Continue round, Wrong or Next round.
+  const roundFullyClaimed = titleClaimedById != null && artistClaimedById != null;
+  const holdPlayback = advancingRound || (game.buzzed_team_id != null && !roundFullyClaimed);
   const nextRoundDisabled = !player.ready || verdictPending;
   // Bonus is independent of buzz state — it stays actionable as long as the
   // page isn't mid-request. (It must NOT be wrapped in an aria-disabled
@@ -433,7 +439,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
             onEarlyPause={(ms) => handleEarlyPause(ms, currentSong)}
             idleLabel={idleLabel}
             controls
-            holdPlayback={advancingRound || game.buzzed_team_id != null}
+            holdPlayback={holdPlayback}
           />
         </div>
 

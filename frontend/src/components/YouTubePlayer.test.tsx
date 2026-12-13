@@ -1165,6 +1165,42 @@ describe("YouTubePlayer host transport", () => {
     expect(player.playVideo).not.toHaveBeenCalled();
   });
 
+  // The host's controls=0 embed still plays when the picture is tapped. During
+  // a held buzz that start is paused again; once the console releases the hold
+  // (the round has nothing left to claim) it is the host's play and keeps going.
+  it("keeps a buzz pause against a tap on the picture only while playback is held", async () => {
+    const { ref, player, rerender } = await playing({ holdPlayback: true });
+    act(() => ref.current?.pause()); // the buzz
+    state(2);
+    expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+
+    state(1); // the host taps YouTube's picture while the buzz is held
+    expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+    state(2);
+
+    rerender(<YouTubePlayer ref={ref} noCover controls />);
+    expect(btn("toggle")).toBeEnabled();
+    expect(btn("toggle")).toHaveAccessibleName("Play the song");
+
+    state(1); // the same tap once nothing is left to claim
+    expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+    expect(btn("toggle")).toHaveAccessibleName("Pause the song");
+    expect(btn("toggle")).toBeEnabled();
+  });
+
+  it("lets the host's own Play button start a buzz-paused song once playback is not held", async () => {
+    const { ref, player, rerender } = await playing({ holdPlayback: true });
+    act(() => ref.current?.pause());
+    state(2);
+    rerender(<YouTubePlayer ref={ref} noCover controls />);
+
+    fireEvent.click(btn("toggle"));
+    expect(player.playVideo).toHaveBeenCalledTimes(1);
+    state(1);
+    expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+    expect(btn("toggle")).toHaveAccessibleName("Pause the song");
+  });
+
   // A song that played to its end: YouTube reports ENDED and the player stops
   // it (fixed 2026-10-27: the buttons used to go dead here). On a stopped
   // video playVideo and seekTo both start at 0:00, so a replay loads the song
