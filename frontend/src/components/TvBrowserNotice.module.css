@@ -1,0 +1,37 @@
+/* The same banner as the console's expiry warning (ExpiryCountdown.module.css):
+   warning fill, black ink, the same radius and padding, a dark button. */
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1.1rem;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--warning);
+  color: var(--warning-ink);
+}
+
+.text {
+  flex: 1 1 20rem;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--warning-ink);
+}
+
+.link {
+  color: var(--warning-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.dismissBtn {
+  background: var(--bg);
+  color: var(--warning);
+  border-color: var(--bg);
+  font-weight: 700;
+  white-space: nowrap;
+}

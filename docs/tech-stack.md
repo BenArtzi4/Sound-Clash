@@ -243,6 +243,14 @@ init.
 | `team_joined` | a team joined through the form | `source`: `qr` (the Display's QR), `host-qr` (the QR on the host console), `host-share` (a link the host shared or copied), `link` (another `/join/<CODE>` link), `typed` |
 | `game_created` | `POST /games` succeeded | a genre game: `genres_count`, `decades_count`, `returning` (this browser created a game before, either kind; `localStorage` key `sound-clash:hosted-before`). A game from a pasted list: `source` (`list`), `list_songs` (the songs the list names), `pool_size` (with the same-artist songs), `returning`. A game from picked artists: `source` (`artists`), `artists_count` (the artists ticked; no song count), `returning` |
 
+Host notice log line (Loki, through `log` in `telemetry.ts`): `host_tv_browser`
+(info) when the TV browser notice is shown to a host (`lib/tvBrowser.ts`,
+`components/TvBrowserNotice.tsx`; TV hosts were 4.5 % of song starts but 42 %
+of the starts over 3 s from 20 Nov to 20 Dec 2026). Context: `page` (`create`
+for the Host page, `console`) and, on the console, `game_code`. Compare
+`game.song_start` for those games before and after to see whether hosts move
+to a phone.
+
 Privacy: the referrer's hostname only, tags cut to short plain tokens, route
 templates instead of game codes, no names. `captureLanding` takes `ref`, `src`,
 `qr` and `utm_*` off the address bar after reading them, so copied links stay
