@@ -27,6 +27,7 @@ including the prod queries and the apply, is the `audit-songs` skill
 | `preflight.py <fresh dump>` | pre-apply checks: the songs in the plan are unchanged on prod, playable videos, starts inside videos, genres; writes `playtest_plan.json` to play-test the new videos before applying. |
 | `validate.py <dump after apply>` | every approved card live exactly as decided, nothing else changed; writes `playtest_songs.json`. |
 | `picker_check.sql` | zero-persistence prod check: a throwaway all-genres game draws through the real picker until it runs out, then rolls back. |
+| `countries.py <songs.json> <meta dir>` | read-only report (`countries.md`): the songs whose video is missing from the chosen countries (`--countries IL,US,GB,...`), with the country, plus videos that cannot play at all. A host in a missing country gets YouTube error 150 on that song, which neither the weekly oEmbed scan nor `blocked-IL` sees. Runs on its own, outside an audit: any songs list and the gateway's `meta/` folder. Tests: `test_countries.py`. |
 | `../playtest/playtest.mjs` | plays every new video in the game's own embed setup. |
 
 Earlier audits are found automatically: any sibling batch folder with

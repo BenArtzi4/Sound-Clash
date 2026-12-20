@@ -11,10 +11,11 @@
 //   - "E2E Tick 01" to "E2E Tick 24", one song each, so the phone test can
 //     tick 30 artists without the seed.
 // Each song has its own made-up YouTube id (songs.youtube_id is unique,
-// migration 042), so YouTube refuses to play it: the console then shows its
-// "Video unavailable" toast and stays on the round. The spec reads the titles
-// and the console's lines, which come from the database, and never waits for
-// playback.
+// migration 042), so YouTube refuses to play it (error 150). The console skips
+// a refused video by itself once in a row: round 1's song is skipped, round
+// 2's is refused too and stays, with the "Video unavailable" toast. The spec
+// reads the titles and the console's lines, which come from the database, and
+// never waits for playback.
 //
 // Rows are found or created by title + artist, so a run after a failed one
 // reuses them. afterAll deletes them only when every test of this file passed
@@ -259,14 +260,16 @@ test("a game from chosen artists", async ({ browser }) => {
     timeout: 40_000,
   });
 
-  // 8. One team joins; Start; round 1 comes in over Realtime.
+  // 8. One team joins; Start. YouTube refuses round 1's made-up video, so the
+  // console moves to round 2 by itself, and stays there when that one is
+  // refused too (one skip in a row).
   await joinAsTeam(browser, code, "Artist Fans");
   await expect(page.getByTestId("start-round")).toBeEnabled();
   await page.getByTestId("start-round").click();
-  await expect(page.getByText(/Round 1$/i)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Round 2$/i)).toBeVisible({ timeout: 30_000 });
 
-  // 9. Round 1 plays one of the 60 songs; 59 are left. Both lines come from
-  // the database, so YouTube refusing the made-up video changes neither.
+  // 9. Round 2 plays one of the 60 songs; 58 are left. Both lines come from
+  // the database.
   const pattern = new RegExp(`^(?:${PICK_TITLES.map(escapeRegExp).join("|")})$`);
   await expect
     .poll(
@@ -274,7 +277,7 @@ test("a game from chosen artists", async ({ browser }) => {
       { message: "the console's song is one of the 60", timeout: 15_000 },
     )
     .toMatch(pattern);
-  await expect(page.getByTestId("setlist-progress")).toHaveText("Your songs: 59 of 60 left", {
+  await expect(page.getByTestId("setlist-progress")).toHaveText("Your songs: 58 of 60 left", {
     timeout: 15_000,
   });
 

@@ -84,7 +84,7 @@ Requires Docker + `supabase start`. If the local stack can't come up, skip and n
 ## 7. Adverse paths (agent, prod — post-Phase-4 additions)
 
 - [ ] Background the host tab mid-song, return → the song auto-resumes (unless a buzz is being scored).
-- [ ] If a video errors: persistent "Video unavailable" state + Next round recovers cleanly.
+- [ ] If a video errors: persistent "Video unavailable" state + Next round recovers cleanly. A video YouTube refuses for this host (error 100 / 101 / 150) is skipped by the console itself, once in a row.
 
 ## 8. Human dry-run (host, real devices — before the event)
 

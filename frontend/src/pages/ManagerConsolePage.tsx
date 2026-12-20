@@ -178,6 +178,16 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     () => livePlayer()?.resumeIfPaused(),
   );
 
+  // A YouTube error on the player. A video that cannot play for this host (a
+  // country block, for one) is skipped: the console moves to the next round by
+  // itself, once in a row. Every other error stays with the host's buttons.
+  function onPlayerError(code: number, videoId: string | null) {
+    const skipping =
+      videoId !== null && hostPlayer.canSkipUnplayable(code) && scoring.canSkipSong(videoId);
+    handlePlayerError(code, videoId, currentSong, skipping);
+    if (skipping) scoring.skipUnplayableSong(code, videoId);
+  }
+
   if (!managerToken && !canViewResults && !checkingFinishedGame) {
     return (
       <main className={styles.shell}>
@@ -443,7 +453,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
             noCover
             onReady={onPlayerReady}
             onPlaying={handlePlayerPlaying}
-            onError={(code, videoId) => handlePlayerError(code, videoId, currentSong)}
+            onError={onPlayerError}
             onStartStall={(info) => handleStartStall(info, currentSong)}
             onEarlyPause={(ms) => handleEarlyPause(ms, currentSong)}
             onRecoveryTap={handleRecoveryTap}

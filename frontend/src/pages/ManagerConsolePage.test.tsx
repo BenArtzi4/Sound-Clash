@@ -3206,12 +3206,13 @@ describe("ManagerConsolePage", () => {
   it("logs the failing live song's name and URL when the video errors", async () => {
     await setupPlayingRound();
 
+    // 5 is a player fault a retry may fix, so the round stays with the host.
     act(() => {
-      onErrorHandlers[0]?.(150, "vid1aaaaaaa");
+      onErrorHandlers[0]?.(5, "vid1aaaaaaa");
     });
 
     expect(telemetry.log).toHaveBeenCalledWith("warn", "yt_player_error", {
-      code: "150",
+      code: "5",
       game_code: "ABCDEF",
       youtube_id: "vid1aaaaaaa",
       url: "https://www.youtube.com/watch?v=vid1aaaaaaa",
@@ -3220,6 +3221,183 @@ describe("ManagerConsolePage", () => {
       artist: "A",
     });
     expect(await screen.findByText(/video unavailable/i)).toBeInTheDocument();
+    expect(selectNextSongDirect).not.toHaveBeenCalled();
+  });
+
+  // YouTube refuses some videos for some hosts (a country block raises 150 on
+  // a video that plays everywhere else). No retry fixes that, so the console
+  // moves to the next round by itself instead of leaving the room in silence.
+  describe("a video YouTube will not play for this host", () => {
+    const R2 = { round_id: "r2", round_number: 2, song: SONG2_ROW };
+    const SONG3_ROW = {
+      id: "song-3",
+      title: "Song Three",
+      artist: "Artist Three",
+      youtube_id: "vid3ccccccc",
+      start_time: 45,
+      is_soundtrack: false,
+    };
+    const R3 = { round_id: "r3", round_number: 3, song: SONG3_ROW };
+
+    it("moves to the next round by itself, with no tap", async () => {
+      await setupPlayingRound();
+      vi.mocked(selectNextSongDirect).mockResolvedValueOnce(R2);
+
+      await act(async () => {
+        onErrorHandlers[0]?.(150, "vid1aaaaaaa");
+      });
+
+      expect(selectNextSongDirect).toHaveBeenCalledExactlyOnceWith("ABCDEF", TOKEN, 1, undefined);
+      await waitFor(() =>
+        expect(handle(0).loadVideoById).toHaveBeenLastCalledWith("vid2bbbbbbb", 30),
+      );
+      expect(screen.getByText("Song Two")).toBeInTheDocument();
+      expect(screen.getByText(/skipping to the next song/i)).toBeInTheDocument();
+      expect(screen.queryByText(/retry playback or pick a different song/i)).toBeNull();
+      // Still on the weekly scan's list, and counted as a skip.
+      const failed = {
+        code: "150",
+        game_code: "ABCDEF",
+        youtube_id: "vid1aaaaaaa",
+        url: "https://www.youtube.com/watch?v=vid1aaaaaaa",
+        song_id: "song-1",
+        title: "First",
+        artist: "A",
+      };
+      expect(telemetry.log).toHaveBeenCalledWith("warn", "yt_player_error", failed);
+      expect(telemetry.log).toHaveBeenCalledWith("info", "yt_auto_skip", failed);
+    });
+
+    it("skips one video only: a second failure in a row is left to the host", async () => {
+      await setupPlayingRound();
+      vi.mocked(selectNextSongDirect).mockResolvedValueOnce(R2);
+      await act(async () => {
+        onErrorHandlers[0]?.(150, "vid1aaaaaaa");
+      });
+      await waitFor(() => expect(screen.getByText("Song Two")).toBeInTheDocument());
+
+      await act(async () => {
+        onErrorHandlers[0]?.(150, "vid2bbbbbbb");
+      });
+
+      expect(selectNextSongDirect).toHaveBeenCalledTimes(1);
+      expect(
+        await screen.findByText(/retry playback or pick a different song/i),
+      ).toBeInTheDocument();
+    });
+
+    it("skips again once a song has played in between", async () => {
+      await setupPlayingRound();
+      vi.mocked(peekNextSongDirect).mockResolvedValue(null);
+      vi.mocked(selectNextSongDirect).mockResolvedValueOnce(R2);
+      await act(async () => {
+        onErrorHandlers[0]?.(150, "vid1aaaaaaa");
+      });
+      await waitFor(() => expect(screen.getByText("Song Two")).toBeInTheDocument());
+
+      // Song two plays, the host moves on, and the third video fails too.
+      await act(async () => {
+        onPlayingHandlers[0]?.("statechange");
+      });
+      vi.mocked(selectNextSongDirect).mockResolvedValueOnce(R3);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("start-round"));
+      });
+      await waitFor(() => expect(screen.getByText("Song Three")).toBeInTheDocument());
+      vi.mocked(selectNextSongDirect).mockResolvedValueOnce({
+        round_id: "r4",
+        round_number: 4,
+        song: SONG2_ROW,
+      });
+      await act(async () => {
+        onErrorHandlers[0]?.(101, "vid3ccccccc");
+      });
+
+      expect(selectNextSongDirect).toHaveBeenCalledTimes(3);
+      expect(selectNextSongDirect).toHaveBeenLastCalledWith("ABCDEF", TOKEN, 3, undefined);
+    });
+
+    it("waits for the round to be recorded when the in-tap load fails first", async () => {
+      await peekSong2();
+      let answer: (r: SelectSongResponse) => void = () => {};
+      vi.mocked(selectNextSongDirect).mockReturnValueOnce(
+        new Promise<SelectSongResponse>((resolve) => {
+          answer = resolve;
+        }),
+      );
+      act(() => {
+        fireEvent.click(screen.getByTestId("start-round"));
+      });
+      act(() => {
+        onErrorHandlers[0]?.(101, "vid2bbbbbbb");
+      });
+      // The tap's own round is still being recorded: no second request yet.
+      expect(selectNextSongDirect).toHaveBeenCalledTimes(1);
+
+      vi.mocked(selectNextSongDirect).mockResolvedValueOnce(R3);
+      await act(async () => {
+        answer(R2);
+      });
+
+      await waitFor(() => expect(selectNextSongDirect).toHaveBeenCalledTimes(2));
+      expect(selectNextSongDirect).toHaveBeenLastCalledWith("ABCDEF", TOKEN, 2, undefined);
+      await waitFor(() =>
+        expect(handle(0).loadVideoById).toHaveBeenLastCalledWith("vid3ccccccc", 45),
+      );
+    });
+
+    it("leaves the round alone while a team holds the buzz", async () => {
+      await setupPlayingRound();
+      await act(async () => {
+        fireGame(
+          makePayload<ActiveGame>("active_games", "UPDATE", {
+            new: makeActiveGame({
+              status: "playing",
+              round_number: 1,
+              current_round_id: "r1",
+              buzzed_team_id: "t1",
+              buzz_attempt_id: 1,
+            }),
+          }),
+        );
+      });
+
+      act(() => {
+        onErrorHandlers[0]?.(150, "vid1aaaaaaa");
+      });
+
+      expect(selectNextSongDirect).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText(/retry playback or pick a different song/i),
+      ).toBeInTheDocument();
+    });
+
+    it("leaves a song that already played to the host", async () => {
+      await setupPlayingRound();
+      vi.mocked(peekNextSongDirect).mockResolvedValue(null);
+      await act(async () => {
+        onPlayingHandlers[0]?.("statechange");
+      });
+
+      act(() => {
+        onErrorHandlers[0]?.(150, "vid1aaaaaaa");
+      });
+
+      expect(selectNextSongDirect).not.toHaveBeenCalled();
+      expect(
+        await screen.findByText(/retry playback or pick a different song/i),
+      ).toBeInTheDocument();
+    });
+
+    it("ignores a failure of a video that is not the round's song", async () => {
+      await setupPlayingRound();
+
+      act(() => {
+        onErrorHandlers[0]?.(150, "otherVIDEO1");
+      });
+
+      expect(selectNextSongDirect).not.toHaveBeenCalled();
+    });
   });
 
   it("ends the playback stage on an in-tap error before the song card updates", async () => {

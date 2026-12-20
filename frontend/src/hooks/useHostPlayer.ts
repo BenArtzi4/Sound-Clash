@@ -31,7 +31,17 @@ export interface HostPlayer {
   playerRef: React.RefObject<YouTubePlayerHandle | null>;
   onPlayerReady: () => void;
   handlePlayerPlaying: (detection: "statechange" | "poll") => void;
-  handlePlayerError: (code: number, videoId: string | null, liveSong: Song | null) => void;
+  // `skipping`: the console is moving to the next round by itself, so the
+  // toast says that instead of asking the host to retry.
+  handlePlayerError: (
+    code: number,
+    videoId: string | null,
+    liveSong: Song | null,
+    skipping?: boolean,
+  ) => void;
+  // A video YouTube will not play for this host (UNPLAYABLE_CODES).
+  canSkipUnplayable: (code: number) => boolean;
+  noteAutoSkip: (code: number, videoId: string, liveSong: Song | null) => void;
   handleStartStall: (info: StartStallInfo, liveSong: Song | null) => void;
   handleEarlyPause: (msAfterStart: number, liveSong: Song | null) => void;
   handleRecoveryTap: (kind: PlayerRecovery) => void;
@@ -66,6 +76,19 @@ interface StartStallInfo {
 // gives such a load no error code; the dead-video scan prints the code with
 // its meaning ("no_bytes (unknown)").
 export const NO_BYTES_CODE = "no_bytes";
+
+// YouTube error codes that mean this video cannot play in this host's player,
+// whatever the host does: 100 (removed or private), 101 and 150 (the owner
+// refuses playback on other sites, or the video is not available in the host's
+// country: a video that plays everywhere else raises 150 there). No retry
+// fixes them, so the console moves to the next round by itself
+// (useScoring.skipUnplayableSong). 2 and 5 can be a one-off player fault and
+// stay with the host's Retry playback button, as does any code not listed.
+export const UNPLAYABLE_CODES: ReadonlySet<number> = new Set([100, 101, 150]);
+
+// Automatic skips in a row, until a song plays. A host whose network or
+// browser blocks every video must not run through the song list.
+const MAX_AUTO_SKIPS_IN_ROW = 1;
 
 interface PlayerReadyHandle {
   ready: boolean;
@@ -156,6 +179,8 @@ export function useHostPlayer(
   // started meanwhile, so the peek can run as soon as the round is recorded.
   const roundCommitPendingRef = useRef(false);
   const livePlayingRef = useRef(false);
+  // Rounds skipped by the console itself since a song last played.
+  const autoSkipsInRowRef = useRef(0);
   // I-NextMeta: on the in-tap path we render the peeked song's metadata BEFORE
   // the round advances server-side. That makes `currentSong.id` briefly lead
   // `currentRound.song_id`; this ref holds the optimistically-committed id so
@@ -374,6 +399,7 @@ export function useHostPlayer(
       lateSongStartRef.current = null;
     }
     livePlayingRef.current = true;
+    autoSkipsInRowRef.current = 0;
     maybePeekNext();
   }
 
@@ -393,14 +419,37 @@ export function useHostPlayer(
     if (!committed || livePlayingRef.current) maybePeekNext();
   }
 
+  // Whether an error with this code may move the game on by itself: the video
+  // cannot play for this host, the round's song has not played (a song the
+  // room already heard stays with the host), and the round before was not
+  // skipped this way.
+  function canSkipUnplayable(code: number): boolean {
+    return (
+      UNPLAYABLE_CODES.has(code) &&
+      !livePlayingRef.current &&
+      autoSkipsInRowRef.current < MAX_AUTO_SKIPS_IN_ROW
+    );
+  }
+
+  // The console is skipping the round whose video failed.
+  function noteAutoSkip(code: number, videoId: string, liveSong: Song | null) {
+    autoSkipsInRowRef.current += 1;
+    log("info", "yt_auto_skip", failedVideoContext(gameCode, code, videoId, [liveSong]));
+  }
+
   // A YouTube error on the player: logged with the failing song (title,
   // artist, id, URL) so it can be found and fixed, and toasted so the host
-  // knows to move on. An error from a player that was never given a video is
-  // neither: YouTube's empty embed sometimes raises its generic "An error
-  // occurred" (code 2) on the waiting screen. No song failed and the idle
-  // panel hides YouTube's screen, so it is only logged; the first load resets
-  // it.
-  function handlePlayerError(code: number, videoId: string | null, liveSong: Song | null) {
+  // knows to move on, or that the console is moving on by itself (`skipping`).
+  // An error from a player that was never given a video is neither: YouTube's
+  // empty embed sometimes raises its generic "An error occurred" (code 2) on
+  // the waiting screen. No song failed and the idle panel hides YouTube's
+  // screen, so it is only logged; the first load resets it.
+  function handlePlayerError(
+    code: number,
+    videoId: string | null,
+    liveSong: Song | null,
+    skipping = false,
+  ) {
     if (videoId === null) {
       log("warn", "yt_idle_player_error", { code: String(code), game_code: gameCode });
       return;
@@ -426,6 +475,10 @@ export function useHostPlayer(
       "yt_player_error",
       failedVideoContext(gameCode, code, videoId, [liveSong, peekedSong]),
     );
+    if (skipping) {
+      toast("This video can't play here. Skipping to the next song…", { variant: "info" });
+      return;
+    }
     toast("Video unavailable — retry playback or pick a different song with Next round.", {
       variant: "error",
     });
@@ -450,6 +503,8 @@ export function useHostPlayer(
     onPlayerReady,
     handlePlayerPlaying,
     handlePlayerError,
+    canSkipUnplayable,
+    noteAutoSkip,
     handleStartStall,
     handleEarlyPause,
     handleRecoveryTap,
