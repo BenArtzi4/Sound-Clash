@@ -75,7 +75,11 @@ describe("TvBrowserNotice on a TV browser", () => {
   it("links the console notice to this game's Display screen", () => {
     renderNotice({ page: "console", gameCode: "ABCDEF" });
     const notice = screen.getByTestId("tv-notice");
-    expect(notice).toHaveTextContent(/Backup host link/);
+    // The Backup host link opens a QR code plus Copy link: scan it with a
+    // phone, or copy the link to a laptop.
+    expect(notice).toHaveTextContent(
+      "For a smoother game, open the Backup host link below and scan its QR code with your phone (or copy the link to a laptop), host from there, then open the Display screen on this TV.",
+    );
     expect(screen.getByRole("link", { name: "Display screen" })).toHaveAttribute(
       "href",
       "/display/ABCDEF",

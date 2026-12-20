@@ -50,8 +50,8 @@ export function TvBrowserNotice({ page, gameCode, className }: Props) {
         This looks like a TV browser. Songs can take a few seconds to start on it.{" "}
         {gameCode ? (
           <>
-            For a smoother game, scan the Backup host link below with your phone or laptop and host
-            from there, then open the{" "}
+            For a smoother game, open the Backup host link below and scan its QR code with your
+            phone (or copy the link to a laptop), host from there, then open the{" "}
             <Link to={`/display/${gameCode}`} className={styles.link}>
               Display screen
             </Link>{" "}

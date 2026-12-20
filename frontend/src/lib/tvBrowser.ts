@@ -10,7 +10,8 @@
 // token below names a TV platform and nothing else:
 // - Fire TV devices are model codes AFT… (AFTSS, AFTMM, AFTR). Silk alone is
 //   not enough: Fire tablets (KF…) run Silk too.
-// - The rest are TV platforms or TV browser stacks (Samsung SMART-TV / Tizen,
+// - The rest are TV platforms or TV browser stacks (SMART-TV / SmartTV /
+//   Smart TV, as Samsung and some Android TV boxes name themselves, Tizen,
 //   LG Web0S / NetCast, HbbTV, Sony BRAVIA, Android TV / Google TV, Chromecast
 //   CrKey, Roku, Hisense VIDAA, Panasonic Viera).
 // Tested on real strings in tvBrowser.test.ts.
@@ -20,7 +21,7 @@
 const FIRE_TV = /\bAFT[A-Z0-9]+\b/;
 
 const TV_TOKENS =
-  /smart-?tv|\btizen\b|\bweb0s\b|\bwebos\b|netcast|hbbtv|\bbravia\b|android ?tv|google ?tv|\bcrkey\b|\broku\b|\bvidaa\b|\bviera\b/i;
+  /smart[- ]?tv|\btizen\b|\bweb0s\b|\bwebos\b|netcast|hbbtv|\bbravia\b|android ?tv|google ?tv|\bcrkey\b|\broku\b|\bvidaa\b|\bviera\b/i;
 
 export function isTvBrowser(userAgent?: string): boolean {
   const ua = userAgent ?? (typeof navigator === "undefined" ? "" : navigator.userAgent);

@@ -39,6 +39,10 @@ const TV_AGENTS: ReadonlyArray<[string, string]> = [
     "Mozilla/5.0 (Linux; Tizen 2.3) AppleWebKit/538.1 (KHTML, like Gecko)Version/2.3 TV Safari/538.1",
   ],
   [
+    "Android TV WebView, 'Smart TV' model (production)",
+    "Mozilla/5.0 (Linux; Android 11; Smart TV Build/RP1A.200622.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/157.0.8103.50 Mobile Safari/537.36",
+  ],
+  [
     "Samsung Orsay (SmartTV)",
     "Mozilla/5.0 (SmartHub; SMART-TV; U; Linux/SmartTV; Maple2012) AppleWebKit/534.7 (KHTML, like Gecko) SmartTV Safari/534.7",
   ],
