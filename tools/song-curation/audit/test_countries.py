@@ -89,6 +89,23 @@ def test_songs_missing_only_from_other_countries_are_named_when_the_gap_is_wide(
     assert "Title 2" not in report
 
 
+def test_one_song_is_counted_as_one_song_and_a_missing_artist_does_not_break_the_order():
+    songs = [song(1, artist=None), song(2), song(3)]
+    metas = {
+        songs[0]["youtube_id"]: meta(["IL"]),
+        songs[1]["youtube_id"]: meta(status="ERROR", reason="Video unavailable"),
+        songs[2]["youtube_id"]: meta(["IL"]),
+    }
+    report = countries.render(countries.build(songs, metas, ["IL", "US"]), ["IL", "US"])
+    assert "- 2 songs are missing from at least one of these countries" in report
+    assert "- 1 song cannot play in the game at all" in report
+    assert "- 0 songs were not checked" in report
+    assert "1 songs" not in report
+
+    one = countries.render(countries.build(songs[:1], metas, ["IL", "US"]), ["IL", "US"])
+    assert "- 1 song is missing from at least one of these countries" in one
+
+
 def test_the_command_reads_a_supabase_dump_and_writes_the_report(tmp_path, capsys):
     songs_file = tmp_path / "songs.json"
     songs_file.write_text("Initialising login role...\n" + json.dumps({"rows": [song(1)]}), encoding="utf-8")

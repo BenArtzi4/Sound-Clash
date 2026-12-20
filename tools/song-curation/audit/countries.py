@@ -86,6 +86,17 @@ def build(songs: list[dict], metas: dict[str, dict], wanted: list[str]) -> dict:
     return {"rows": rows, "most": most}
 
 
+def songs(n: int, one: str = "", many: str = "") -> str:
+    """"1 song is" / "2 songs are": the count with its noun and, when given, its verb."""
+    verb = one if n == 1 else many
+    return f"{n} song{'' if n == 1 else 's'}" + (f" {verb}" if verb else "")
+
+
+def by_name(r: dict) -> tuple[str, str]:
+    """Sort key by artist then title; a row with no artist or title sorts first."""
+    return (r.get("artist") or "", r.get("title") or "")
+
+
 def cell(text) -> str:
     return str(text if text is not None else "").replace("|", "/").replace("\n", " ")
 
@@ -101,11 +112,11 @@ def render(result: dict, wanted: list[str]) -> str:
     out = ["# Songs that cannot play in some countries", ""]
     out.append(f"Checked {len(rows)} songs against: {', '.join(wanted)}.")
     out.append("")
-    out.append(f"- {len(by['blocked'])} songs are missing from at least one of these countries")
-    out.append(f"- {len(by['broken'])} songs cannot play in the game at all")
-    out.append(f"- {len(by['restricted'])} songs are missing only from other countries")
-    out.append(f"- {len(by['unchecked'])} songs were not checked")
-    out.append(f"- {len(by['ok'])} songs have no restriction (available in all {most} countries YouTube lists)")
+    out.append(f"- {songs(len(by['blocked']), 'is', 'are')} missing from at least one of these countries")
+    out.append(f"- {songs(len(by['broken']))} cannot play in the game at all")
+    out.append(f"- {songs(len(by['restricted']), 'is', 'are')} missing only from other countries")
+    out.append(f"- {songs(len(by['unchecked']), 'was', 'were')} not checked")
+    out.append(f"- {songs(len(by['ok']), 'has', 'have')} no restriction (available in all {most} countries YouTube lists)")
     out += ["", "## Songs missing, by country", "", "| Country | Songs |", "|---|---|"]
     for c in wanted:
         out.append(f"| {c} | {sum(1 for r in by['blocked'] if c in r['blocked'])} |")
@@ -115,7 +126,7 @@ def render(result: dict, wanted: list[str]) -> str:
         out += [song_line(r, cell(r["why"])) for r in by["broken"]]
     if by["blocked"]:
         out += ["", "## Missing from the chosen countries", "", head[0].format("Missing from"), head[1]]
-        ordered = sorted(by["blocked"], key=lambda r: (-len(r["blocked"]), r["artist"], r["title"]))
+        ordered = sorted(by["blocked"], key=lambda r: (-len(r["blocked"]), *by_name(r)))
         out += [song_line(r, f"{', '.join(r['blocked'])} (in {r['available']} of {most})") for r in ordered]
     # Of the songs missing only from other countries, name the ones missing
     # from more than a tenth of the world; the rest is a count above.
@@ -123,7 +134,7 @@ def render(result: dict, wanted: list[str]) -> str:
     if narrow:
         out += ["", f"## Missing from many other countries ({len(narrow)} of {len(by['restricted'])})", ""]
         out += [head[0].format("Available in"), head[1]]
-        ordered = sorted(narrow, key=lambda r: (r["available"], r["artist"], r["title"]))
+        ordered = sorted(narrow, key=lambda r: (r["available"], *by_name(r)))
         out += [song_line(r, f"{r['available']} of {most}") for r in ordered]
     if by["unchecked"]:
         out += ["", "## Not checked", "", head[0].format("Why"), head[1]]
