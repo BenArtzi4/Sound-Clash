@@ -39,6 +39,13 @@ describe("songLoadingState", () => {
     expect(songLoadingState(null, live, T0 + 5000)).toEqual({ visible: false, recheckAt: null });
   });
 
+  it("shows only after 2 s of waiting (the maintainer's pick, 20 Dec 2026)", () => {
+    expect(SONG_LOADING_SHOW_DELAY_MS).toBe(2_000);
+    expect(songLoadingState(loading(3), live, T0 + 1_500).visible).toBe(false);
+    expect(songLoadingState(loading(3), live, T0 + 1_999).visible).toBe(false);
+    expect(songLoadingState(loading(3), live, T0 + 2_000).visible).toBe(true);
+  });
+
   it("waits out the show delay first, so fast starts do not flash it", () => {
     expect(songLoadingState(loading(3), live, T0 + 200)).toEqual({
       visible: false,

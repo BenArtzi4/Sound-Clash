@@ -26,8 +26,13 @@ export interface SongSignal {
   at: number;
 }
 
-/** Most starts take under a second; don't flash the message on those. */
-export const SONG_LOADING_SHOW_DELAY_MS = 1_000;
+/**
+ * Show the message only once the wait is real. In 7,245 real song starts
+ * (424 games, 30 days to 20 Dec 2026) 41.6 % took over 1 s, 18.5 % over 1.5 s,
+ * 11.3 % over 2 s and 6.6 % over 3 s. At 1 s it showed in about 4 rounds in
+ * 10, half of those a flash under 0.5 s; the maintainer chose 2 s (20 Dec).
+ */
+export const SONG_LOADING_SHOW_DELAY_MS = 2_000;
 /** Hide anyway this long after song_loading, if song_playing never comes. */
 export const SONG_LOADING_FAIL_OPEN_MS = 12_000;
 
