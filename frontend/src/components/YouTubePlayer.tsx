@@ -29,7 +29,14 @@ export interface YouTubePlayerHandle {
   // has ENDED, so a finished song is never silently replayed (a spoiler).
   resumeIfPaused: () => void;
   stop: () => void;
+  // How much of the current load has arrived (getVideoLoadedFraction, 0..1);
+  // 0 before any load or when the player can't say. Telemetry only.
+  loadedFraction: () => number;
 }
+
+// The host's recovery button in the transport bar: Play song (a blocked
+// autoplay), Retry playback (a stall) or Play from start (a cue with no media).
+export type PlayerRecovery = "blocked" | "stalled" | "from-start";
 
 interface Props {
   // Overrides the frame's data-testid (default "youtube-player"). The frame is
@@ -96,6 +103,8 @@ interface Props {
   // Telemetry: the song paused by itself within 5 s of starting (no pause()
   // or stop() from the app, page visible). At most once per load.
   onEarlyPause?: (msAfterStart: number) => void;
+  // Telemetry: the host tapped the recovery button (`controls` mode).
+  onRecoveryTap?: (kind: PlayerRecovery) => void;
 }
 
 interface YTPlayer {
@@ -241,6 +250,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     onPlaying,
     onStartStall,
     onEarlyPause,
+    onRecoveryTap,
     idleLabel,
     controls,
     holdPlayback,
@@ -273,7 +283,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   // "paused", and "ended" once the song has played to its end (back replays
   // its last seconds, the centre button replays it).
   const [transport, setTransport] = useState<"idle" | "playing" | "paused" | "ended">("idle");
-  const [recovery, setRecoveryState] = useState<"blocked" | "stalled" | "from-start" | null>(null);
+  const [recovery, setRecoveryState] = useState<PlayerRecovery | null>(null);
   const recoveryRef = useRef(recovery);
   const setRecovery = useCallback((value: typeof recovery) => {
     recoveryRef.current = value;
@@ -309,12 +319,14 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   const onPlayingRef = useRef(onPlaying);
   const onStartStallRef = useRef(onStartStall);
   const onEarlyPauseRef = useRef(onEarlyPause);
+  const onRecoveryTapRef = useRef(onRecoveryTap);
   useEffect(() => {
     onReadyRef.current = onReady;
     onErrorRef.current = onError;
     onPlayingRef.current = onPlaying;
     onStartStallRef.current = onStartStall;
     onEarlyPauseRef.current = onEarlyPause;
+    onRecoveryTapRef.current = onRecoveryTap;
   });
   // For onStateChange. A layout effect, so a buzz that sets the hold has
   // updated it before the parent's own layout effect pauses the song.
@@ -695,6 +707,14 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
         setTransport("idle");
         playerRef.current?.stopVideo();
       },
+      loadedFraction: () => {
+        if (!videoIdRef.current) return 0;
+        try {
+          return playerRef.current?.getVideoLoadedFraction() || 0;
+        } catch {
+          return 0;
+        }
+      },
     }),
     [armPlaying, cancelStartWatch, loadSong, setRecovery],
   );
@@ -747,7 +767,10 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     if (recovery) {
       const videoId = videoIdRef.current;
       const action = recoveryRef.current;
-      if (action && videoId) loadSong(videoId, action === "from-start" ? 0 : songStartRef.current);
+      if (action && videoId) {
+        onRecoveryTapRef.current?.(action);
+        loadSong(videoId, action === "from-start" ? 0 : songStartRef.current);
+      }
       return;
     }
     if (transport === "playing") {

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
-import type { YouTubePlayerHandle } from "../components/YouTubePlayer";
+import type { PlayerRecovery, YouTubePlayerHandle } from "../components/YouTubePlayer";
 import { useToast } from "../context/useToast";
 import { peekNextSongDirect, type PeekedSong } from "./usePeekNextSong";
+import type { SongSignalEvent } from "../lib/songLoading";
 import { log, startSongStart, type SongPickPath, type SongStartHandle } from "../lib/telemetry";
 import type { GameState, Song } from "../lib/types";
 
@@ -19,6 +20,11 @@ import type { GameState, Song } from "../lib/types";
 // card), and the Next-round tap loads it on the visible player, still inside
 // the tap so mobile browsers allow unmuted playback. A load YouTube fails
 // without an onError is issued once more by the player itself (onStartStall).
+//
+// It also tells the room when a round's song is loading (lib/songLoading.ts):
+// song_loading when a Next round requests the round's load, song_playing when
+// that load reaches PLAYING, errors, times out, or the start is dropped. So a
+// phone is never left waiting for an event that will not come.
 
 export interface HostPlayer {
   // JSX wiring.
@@ -28,15 +34,19 @@ export interface HostPlayer {
   handlePlayerError: (code: number, videoId: string | null, liveSong: Song | null) => void;
   handleStartStall: (info: StartStallInfo, liveSong: Song | null) => void;
   handleEarlyPause: (msAfterStart: number, liveSong: Song | null) => void;
+  handleRecoveryTap: (kind: PlayerRecovery) => void;
 
   // Imperative surface for handleNextRound + the mid-round song resolver.
   livePlayer: () => YouTubePlayerHandle | null;
   peekedRef: React.MutableRefObject<PeekedSong | null>;
   peekEpochRef: React.MutableRefObject<number>;
   optimisticSongIdRef: React.MutableRefObject<string | null>;
+  // `roundNumber`: the round this load plays, sent as song_loading while a
+  // Next round's song start is open.
   loadSongIntoPlayer: (
     song: Pick<Song, "youtube_id" | "start_time">,
     startPaused?: boolean,
+    roundNumber?: number,
   ) => void;
   clearSongStart: () => void;
   maybePeekNext: () => void;
@@ -115,6 +125,7 @@ export function useHostPlayer(
   managerToken: string | null,
   state: GameState | null,
   player: PlayerReadyHandle,
+  sendSongSignal?: (event: SongSignalEvent, roundNumber: number) => void,
 ): HostPlayer {
   const { toast } = useToast();
 
@@ -159,6 +170,27 @@ export function useHostPlayer(
   const songStartRef = useRef<SongStartHandle | null>(null);
   const songStartTimeoutRef = useRef<number | null>(null);
   const songStartVideoRef = useRef<string | null>(null);
+  // The round whose song_loading went out and whose song_playing has not.
+  const songStartRoundRef = useRef<number | null>(null);
+  // A start that hit the 8 s timeout while its load was in flight: its span
+  // still waits for the real outcome (late_playing_ms in lib/telemetry.ts).
+  const lateSongStartRef = useRef<{
+    handle: SongStartHandle;
+    videoId: string;
+    round: number | null;
+  } | null>(null);
+
+  // A buzz in the round being started, before its song plays, holds the load
+  // paused (useScoring pauses on every lock): the span records it.
+  const buzzedTeamId = state?.game.buzzed_team_id ?? null;
+  const buzzAttemptId = state?.game.buzz_attempt_id ?? null;
+  const gameRound = state?.game.round_number;
+  useEffect(() => {
+    if (buzzedTeamId === null || gameRound === undefined) return;
+    if (gameRound === songStartRoundRef.current) songStartRef.current?.buzzed();
+    const late = lateSongStartRef.current;
+    if (late && late.round === gameRound) late.handle.buzzed();
+  }, [buzzedTeamId, buzzAttemptId, gameRound]);
 
   // Peek the FIRST song during the pre-game "waiting" screen, so the "Start
   // game" tap can load it synchronously inside the gesture. Mobile browsers
@@ -252,11 +284,21 @@ export function useHostPlayer(
     });
   }
 
+  // Tell the room the round's song is no longer loading (PLAYING, an error, the
+  // timeout, or the start was dropped). At most once per song_loading.
+  function releaseSongSignal() {
+    const round = songStartRoundRef.current;
+    if (round === null) return;
+    songStartRoundRef.current = null;
+    sendSongSignal?.("song_playing", round);
+  }
+
   function clearSongStart() {
     if (songStartTimeoutRef.current !== null) window.clearTimeout(songStartTimeoutRef.current);
     songStartTimeoutRef.current = null;
     songStartVideoRef.current = null;
     songStartRef.current = null;
+    releaseSongSignal();
   }
 
   // Allow a bounded wait for player readiness and a fresh playback window
@@ -265,13 +307,24 @@ export function useHostPlayer(
     if (!songStartRef.current) return;
     if (songStartTimeoutRef.current !== null) window.clearTimeout(songStartTimeoutRef.current);
     songStartTimeoutRef.current = window.setTimeout(() => {
-      songStartRef.current?.playing("timeout");
+      const handle = songStartRef.current;
+      const videoId = songStartVideoRef.current;
+      if (handle && videoId !== null) {
+        // The load is in flight: note how much of it arrived, and keep
+        // watching for its real start.
+        handle.playing("timeout", { loadedFraction: livePlayer()?.loadedFraction() ?? 0 });
+        lateSongStartRef.current = { handle, videoId, round: songStartRoundRef.current };
+      } else {
+        handle?.playing("timeout");
+      }
       clearSongStart();
     }, 8000);
   }
 
   function beginSongStart(pickPath: SongPickPath): SongStartHandle {
     songStartRef.current?.fail("superseded");
+    lateSongStartRef.current?.handle.fail("superseded");
+    lateSongStartRef.current = null;
     clearSongStart();
     const songStart = startSongStart({ game_code: gameCode, pick_path: pickPath });
     songStartRef.current = songStart;
@@ -290,7 +343,19 @@ export function useHostPlayer(
     else target.loadVideoById(song.youtube_id, song.start_time);
   }
 
-  function loadSongIntoPlayer(song: Pick<Song, "youtube_id" | "start_time">, startPaused = false) {
+  function loadSongIntoPlayer(
+    song: Pick<Song, "youtube_id" | "start_time">,
+    startPaused = false,
+    roundNumber?: number,
+  ) {
+    // Only a Next round's load (its song start is open) is the room's wait.
+    if (songStartRef.current && roundNumber !== undefined) {
+      if (songStartRoundRef.current !== roundNumber) {
+        releaseSongSignal();
+        songStartRoundRef.current = roundNumber;
+        sendSongSignal?.("song_loading", roundNumber);
+      }
+    }
     if (player.ready) {
       issueSongLoad(song, startPaused);
     } else {
@@ -303,6 +368,10 @@ export function useHostPlayer(
     if (songStartVideoRef.current !== null) {
       songStartRef.current?.playing(detection);
       clearSongStart();
+    } else if (lateSongStartRef.current) {
+      // The timed-out load started after all.
+      lateSongStartRef.current.handle.playing(detection);
+      lateSongStartRef.current = null;
     }
     livePlayingRef.current = true;
     maybePeekNext();
@@ -339,6 +408,9 @@ export function useHostPlayer(
     if (videoId === songStartVideoRef.current) {
       songStartRef.current?.playing("error");
       clearSongStart();
+    } else if (lateSongStartRef.current?.videoId === videoId) {
+      lateSongStartRef.current.handle.playing("error");
+      lateSongStartRef.current = null;
     }
     const peeked = peekedRef.current;
     const peekedSong: SongRef | null = peeked
@@ -359,6 +431,12 @@ export function useHostPlayer(
     });
   }
 
+  // The host tapped Play song / Retry playback / Play from start: how often
+  // each recovery is needed, and whether it follows a slow start.
+  function handleRecoveryTap(kind: PlayerRecovery) {
+    log("info", "host_recovery_tap", { game_code: gameCode, button: kind });
+  }
+
   // onReady for the player. Drives the reactive ready gate (Start button) and
   // flushes any deferred first song into it.
   function onPlayerReady() {
@@ -374,6 +452,7 @@ export function useHostPlayer(
     handlePlayerError,
     handleStartStall,
     handleEarlyPause,
+    handleRecoveryTap,
     livePlayer,
     peekedRef,
     peekEpochRef,

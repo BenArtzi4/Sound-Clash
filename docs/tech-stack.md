@@ -220,7 +220,7 @@ by the maintainer in Grafana Explore and by Claude via the Grafana MCP.
 
 | Span (`op`) | Window |
 |---|---|
-| `game.song_start` (+ children) | `click_to_playing_ms` measures the Next round tap to audio. The parent uses the playback timestamp even when the round RPC settles later. Child spans measure the RPC and YouTube startup independently, with an RPC-to-load span only when the load follows the RPC. |
+| `game.song_start` (+ children) | `click_to_playing_ms` measures the Next round tap to audio. The parent uses the playback timestamp even when the round RPC settles later. Child spans measure the RPC and YouTube startup independently, with an RPC-to-load span only when the load follows the RPC. Since 2026-12-20: `buzz_before_playing` (a team buzzed before the song played, which holds the load paused); on an 8 s timeout, `loaded_fraction` (how much of the video had arrived), and the span keeps watching for up to 30 s for the real start: `late_outcome` (`playing`, `error`, `superseded` by the next round, `pagehide`, `none`) and `late_playing_ms` (tap to the late PLAYING). The span still ends at the timeout's time; only its export waits. The host's Play song / Retry playback / Play from start taps log `host_recovery_tap` (`game_code`, `button`: `blocked` / `stalled` / `from-start`). |
 | `game.buzz.e2e` | pointerdown → buzz lock observed in Realtime (won/lost_race) |
 | `game.score.e2e` | scoring click → `game_rounds` UPDATE observed in Realtime |
 | `db.rpc` | each Supabase PostgREST RPC round-trip (`rpc.name` attribute) |

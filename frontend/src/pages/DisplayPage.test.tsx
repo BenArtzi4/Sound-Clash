@@ -9,7 +9,9 @@ vi.mock("../lib/supabase", async () => {
 
 import { _resetServerTime } from "../hooks/useServerTime";
 import type { ActiveGame, Team } from "../lib/types";
+import { SONG_LOADING_SHOW_DELAY_MS } from "../lib/songLoading";
 import {
+  fireBroadcast,
   fireGame,
   fireSubscribed,
   fireTeam,
@@ -606,6 +608,74 @@ describe("DisplayPage board", () => {
     expect(card.firstElementChild?.contains(badge)).toBe(true);
     expect(card.className).toMatch(/revealPanelSoundtrack/);
     expect(screen.getAllByTestId("soundtrack-badge")).toHaveLength(1);
+  });
+});
+
+describe("DisplayPage Song loading…", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function playingRound(round: number) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const game = makeActiveGame({
+      status: "playing",
+      round_number: round,
+      current_round_id: `r${round}`,
+    });
+    setHydrate({
+      game,
+      teams: [makeTeam({ id: "t1", name: "Alice" })],
+      rounds: [makeRound({ id: `r${round}`, round_number: round })],
+    });
+    renderAt("/display/ABCDEF");
+    await act(async () => {
+      await fireSubscribed();
+    });
+    await screen.findByText(`Round ${round}`);
+    return game;
+  }
+
+  async function wait(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it("shows in the round's timer slot after song_loading and hides on song_playing", async () => {
+    await playingRound(4);
+    act(() => fireBroadcast("song_loading", { round_number: 4 }));
+    await wait(SONG_LOADING_SHOW_DELAY_MS);
+    const line = screen.getByTestId("display-song-loading");
+    expect(line).toHaveTextContent("Song loading…");
+    expect(line.parentElement?.className).toMatch(/_timerSlot_/);
+    act(() => fireBroadcast("song_playing", { round_number: 4 }));
+    expect(line).toHaveTextContent("");
+  });
+
+  it("gives the slot back to the answer countdown when a team buzzes", async () => {
+    const game = await playingRound(4);
+    act(() => fireBroadcast("song_loading", { round_number: 4 }));
+    await wait(SONG_LOADING_SHOW_DELAY_MS);
+    expect(screen.getByTestId("display-song-loading")).toHaveTextContent("Song loading…");
+    const locked: ActiveGame = {
+      ...game,
+      buzzed_team_id: "t1",
+      buzz_attempt_id: 1,
+      locked_at: new Date().toISOString(),
+    };
+    act(() => fireGame(makePayload("active_games", "UPDATE", { new: locked, old: game })));
+    expect(screen.queryByTestId("display-song-loading")).toBeNull();
+    expect(screen.getByRole("timer", { name: /time remaining/i })).toBeInTheDocument();
+  });
+
+  it("shows nothing for another round or with no signal", async () => {
+    await playingRound(4);
+    await wait(SONG_LOADING_SHOW_DELAY_MS);
+    expect(screen.getByTestId("display-song-loading")).toHaveTextContent("");
+    act(() => fireBroadcast("song_loading", { round_number: 5 }));
+    await wait(SONG_LOADING_SHOW_DELAY_MS);
+    expect(screen.getByTestId("display-song-loading")).toHaveTextContent("");
   });
 });
 

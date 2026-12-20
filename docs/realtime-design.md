@@ -141,6 +141,26 @@ State updates are applied in the order Realtime delivers events. Postgres replic
 
 **Round-advance derivation (cross-table redundancy, issue #254).** `start_round` (the only writer that inserts `game_rounds` rows) inserts the new round row and updates `active_games` (`status='playing'`, `round_number`, `current_song_id`, `current_round_id`, `buzzed_team_id = NULL`, `locked_at = NULL`) in ONE transaction — so the two Realtime events are redundant descriptions of the same transition. The reducer exploits that: a `game_rounds` INSERT whose `round_number` is strictly ahead of the local game row derives the full `active_games` transition on the spot, instead of depending on the `active_games` UPDATE event arriving. Realtime never replays a lost event; before this derivation, a client that missed that UPDATE kept the previous round's buzz lock (the button read "SOMEONE ELSE BUZZED" in a fresh round) until the backstop resync. The strict `>` guard makes it order-independent (when the UPDATE arrives first, the game row is already ahead and the derivation no-ops) and makes a re-delivered INSERT of the in-progress round harmless (it can never re-null a live buzz lock). If `start_round`'s transaction shape ever changes, this derivation in `gameReducer` must change with it.
 
+### Song loading signal (Realtime Broadcast, 2026-12-20)
+
+The wait between the host's Next round tap and the music is the host device's YouTube load (7,012 real starts, 20 Nov to 20 Dec 2026: median 0.89 s, p95 3.6 s, 6.4 % over 3 s), and teams could not tell "loading" from "playing". So the host tells the room. The signal is Realtime **Broadcast** on the same public `game:<code>` channel the three table streams use. There is no database change and no RPC.
+
+| Event | Payload | Sent by the host when |
+|---|---|---|
+| `song_loading` | `{ round_number }` | a Next round / Start game requests the round's load (`useHostPlayer.loadSongIntoPlayer`): in the tap on the peek path, after `select_next_song` on the fallback path |
+| `song_playing` | `{ round_number }` | that load reaches PLAYING, the player errors on it, the 8 s song-start timeout fires, or the start is dropped (the round RPC failed, or the next round superseded it). At most one per `song_loading` |
+
+Every client binds both events inside `openGameChannel()`, so a rebuilt channel (§7) keeps them, and keeps the last one heard with its local receive time (`useGameChannel().songSignal`). The host sends only while its channel is `joined`; otherwise it skips (realtime-js would fall back to a REST call). Broadcast is `self: false`, so the host never hears itself.
+
+The team phones (a line over the bottom of the buzz area) and the Display (inside the countdown's reserved `timerSlot`, which is empty until a buzz, so the board never moves) show **"Song loading…"** only between a `song_loading` and its `song_playing` for the round on screen, and only after 1 s (`SONG_LOADING_SHOW_DELAY_MS`), so most starts never flash it. Rules in `lib/songLoading.ts`; the clock and the buzz memory in `hooks/useSongLoading.ts`. It fails safe both ways:
+
+- It hides on `song_playing` for the round, on any buzz lock (and stays hidden for that round once a lock was seen), on a new round, and 12 s after the `song_loading` (`SONG_LOADING_FAIL_OPEN_MS`) even if `song_playing` never comes.
+- An event for another round is ignored. A frame without a whole `round_number` between 1 and 10,000 is dropped.
+- An old host bundle sends nothing, so nothing shows. A lost event can only make the message leave early, or when the timer runs out.
+- **It is a message only.** Buzzing never waits for it: `buzz_in`, `useBuzzer` and the BUZZ button's enabled state do not read it.
+
+Cost: two small broadcast messages per round, delivered to every client in the game (about 2 × (teams + 2) Realtime messages a round).
+
 ## 6. Initial State and Reconciliation
 
 When a client subscribes, it does NOT automatically receive a snapshot of current state; Realtime only forwards future changes. Therefore:
@@ -288,6 +308,7 @@ The manager UI also disables the "Start round" button until the player reports r
 |---|---|---|
 | Realtime disconnects | `channel.subscribe` callback gets `CHANNEL_ERROR`/`TIMED_OUT`/`CLOSED`, or the socket is found closed when the page comes back | Pre-game: show "reconnecting…". Mid-game: buzzer stays enabled (`buzz_in` is REST, DB-validated; #254). Snapshot poll every 15 s meanwhile. `supabase-js` auto-reconnects; if it has not after 10 s the hook reopens the socket or rebuilds the channel (§7). The re-`SUBSCRIBED` hydrate refreshes state. Logged as `realtime_disconnect` / `realtime_recovery` / `realtime_reconnected` with the reason |
 | A single `active_games` UPDATE is dropped (socket churn, silent heartbeat death, free-tier throughput) | Not directly detectable; the socket may still report `SUBSCRIBED` (a half-open socket goes unnoticed for ~25-50s until the heartbeat timeout) | Round advances self-heal instantly: the reducer derives the `active_games` transition from the same-transaction `game_rounds` INSERT (#254). Lock-clears with no redundant event (`release_buzz_lock`, `award_attempt`'s wrong branch) are caught by the lock-aware backstop: 15s cadence while the local state holds a buzz lock, 60s otherwise; a repair whose event still hasn't arrived 3 s later logs `stale_buzz_lock_resynced` |
+| A `song_loading` / `song_playing` broadcast is lost, or sent by someone else | Not detectable | Nothing depends on it: "Song loading…" shows late or not at all, or leaves early; it never stays past 12 s after its `song_loading`, and buzzing never waits for it (§5 "Song loading signal") |
 | `buzz_in` RPC times out | Promise rejects after 10s timeout | Show "buzz failed, try again"; do NOT retry automatically (could double-press) |
 | `buzz_in` returns network error | Same | Same |
 | Postgres slow query (rare) | RPC RTT > 500ms | Logged client-side via Sentry; investigate; not user-recoverable |

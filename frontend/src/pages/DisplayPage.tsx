@@ -14,6 +14,7 @@ import { GameCodeField } from "../components/GameCodeField";
 import { PointChange } from "../components/PointChange";
 import { QRPanel } from "../components/QRPanel";
 import { RoundCountdown } from "../components/RoundCountdown";
+import { useSongLoading } from "../hooks/useSongLoading";
 import { Skeleton } from "../components/Skeleton";
 import { SoundtrackBadge } from "../components/SoundtrackBadge";
 import { CheckIcon, ExpandIcon, FilmIcon, MicIcon, NoteIcon } from "../components/icons";
@@ -170,7 +171,14 @@ function DisplayEntry() {
 }
 
 function DisplayBoard({ gameCode }: { gameCode: string }) {
-  const { state, status, finalBoard } = useGameChannel(gameCode);
+  const { state, status, finalBoard, songSignal } = useGameChannel(gameCode);
+  // "Song loading…" between the host's song_loading and song_playing for the
+  // round on screen (lib/songLoading.ts); a buzz hides it.
+  const songLoading = useSongLoading(songSignal, {
+    roundNumber: state?.game.round_number,
+    playing: state?.game.status === "playing",
+    locked: state?.game.buzzed_team_id != null,
+  });
   // Board reorders animate (WAAPI transform/opacity, ~400ms). auto-animate is
   // imported here and nowhere else — it must never reach the player or console
   // bundles (README decision 7); frontend/scripts/check-bundle.mjs enforces it.
@@ -485,7 +493,9 @@ function DisplayBoard({ gameCode }: { gameCode: string }) {
 
         {/* Reserve the countdown row's height for the whole playing phase so the
             scoreboard below doesn't jump down the moment a team buzzes and the
-            timer appears. The timer itself only renders while a buzz is held. */}
+            timer appears. The timer itself only renders while a buzz is held;
+            until then the slot carries "Song loading…" while the host's song
+            loads (a buzz hides it, so the two never meet). */}
         {game.status === "playing" ? (
           <div className={styles.timerSlot}>
             {timerActive && lockedAt ? (
@@ -494,7 +504,11 @@ function DisplayBoard({ gameCode }: { gameCode: string }) {
                 durationSec={ANSWER_DURATION_SEC}
                 styles={styles}
               />
-            ) : null}
+            ) : (
+              <p className={styles.songLoading} role="status" data-testid="display-song-loading">
+                {songLoading ? "Song loading…" : ""}
+              </p>
+            )}
           </div>
         ) : null}
         {/* Always-visible join footer so a late player can scan after the round

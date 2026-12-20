@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { supabase, type RealtimeChannel } from "../lib/supabase";
 import type {
   ActiveGame,
@@ -12,6 +12,12 @@ import type {
 import { observeServerTime, serverTimeNow } from "./useServerTime";
 import { log, recordFanout, resolveBuzzE2E, resolveScoreE2E } from "../lib/telemetry";
 import { realtimeErrorReason, trackPageLifecycle } from "../lib/realtimeHealth";
+import {
+  readSongSignal,
+  SONG_SIGNAL_EVENTS,
+  type SongSignal,
+  type SongSignalEvent,
+} from "../lib/songLoading";
 
 export type ChannelStatus = "idle" | "connecting" | "subscribed" | "reconnecting" | "gone";
 
@@ -405,11 +411,19 @@ export function useGameChannel(gameCode: string): {
   error: Error | null;
   finalBoard: GameState | null;
   refresh: () => Promise<void>;
+  /** The last song_loading / song_playing broadcast heard (lib/songLoading.ts). */
+  songSignal: SongSignal | null;
+  /** Host only: tell the room the round's song is loading / has started. Best-effort. */
+  sendSongSignal: (event: SongSignalEvent, roundNumber: number) => void;
 } {
   const [state, dispatch] = useReducer(gameReducer, null);
   const [status, setStatus] = useState<ChannelStatus>("idle");
   const [error, setError] = useState<Error | null>(null);
   const refreshRef = useRef<(() => Promise<void>) | null>(null);
+  const [songSignal, setSongSignal] = useState<SongSignal | null>(null);
+  const sendSongSignalRef = useRef<((event: SongSignalEvent, roundNumber: number) => void) | null>(
+    null,
+  );
 
   // Latest committed game, mirrored into a ref so the mount effect's closures
   // (the backstop interval and hydrate) can read it — they close over the
@@ -516,6 +530,7 @@ export function useGameChannel(gameCode: string): {
     const pending: GameAction[] = [];
     setStatus("connecting");
     setError(null);
+    setSongSignal(null);
 
     // Connection health (see REALTIME_RECOVERY_GRACE_MS). `outage` is set from
     // the first failed status until the next SUBSCRIBED, so each outage logs
@@ -636,12 +651,20 @@ export function useGameChannel(gameCode: string): {
 
     const filter = `game_code=eq.${gameCode}`;
     type LooseChannel = {
-      on: (
-        event: string,
-        opts: { event: string; schema: string; table: string; filter: string },
-        cb: (payload: PostgresChangePayload<unknown>) => void,
-      ) => LooseChannel;
+      on: {
+        (
+          event: "postgres_changes",
+          opts: { event: string; schema: string; table: string; filter: string },
+          cb: (payload: PostgresChangePayload<unknown>) => void,
+        ): LooseChannel;
+        (
+          event: "broadcast",
+          opts: { event: string },
+          cb: (message: { payload?: unknown }) => void,
+        ): LooseChannel;
+      };
       subscribe: (cb: (status: string, err?: unknown) => void | Promise<void>) => LooseChannel;
+      send: (message: { type: "broadcast"; event: string; payload: unknown }) => unknown;
       // The phoenix channel state realtime-js exposes: "joined", "joining",
       // "errored", "leaving" or "closed".
       state?: unknown;
@@ -830,7 +853,17 @@ export function useGameChannel(gameCode: string): {
 
     function openGameChannel(): LooseChannel {
       const generation = ++channelGeneration;
-      return (supabase.channel(`game:${gameCode}`) as unknown as LooseChannel)
+      const gameChannel = supabase.channel(`game:${gameCode}`) as unknown as LooseChannel;
+      // The host's song_loading / song_playing (lib/songLoading.ts): bound on
+      // every channel this hook builds, so a rebuilt channel keeps them.
+      for (const event of SONG_SIGNAL_EVENTS) {
+        gameChannel.on("broadcast", { event }, (message) => {
+          if (cancelled || goneTornDown || generation !== channelGeneration) return;
+          const signal = readSongSignal(event, message?.payload, Date.now());
+          if (signal) setSongSignal(signal);
+        });
+      }
+      return gameChannel
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "active_games", filter },
@@ -899,6 +932,23 @@ export function useGameChannel(gameCode: string): {
         });
     }
     let channel = openGameChannel();
+
+    // Host only (useHostPlayer). Sent only while the channel is joined:
+    // realtime-js would otherwise fall back to a REST call and warn on the
+    // console. A missed signal is safe: phones hide the message on their own.
+    sendSongSignalRef.current = (event, roundNumber) => {
+      if (cancelled || goneTornDown || channelState(channel) !== "joined") return;
+      try {
+        const sent = channel.send({
+          type: "broadcast",
+          event,
+          payload: { round_number: roundNumber },
+        });
+        void Promise.resolve(sent).catch(() => {});
+      } catch {
+        // best-effort
+      }
+    };
 
     function subscribeToBuzzLocks(): void {
       // Not while rebuildChannels() waits for the old channels to leave: a
@@ -1186,6 +1236,7 @@ export function useGameChannel(gameCode: string): {
     return () => {
       cancelled = true;
       refreshRef.current = null;
+      sendSongSignalRef.current = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("pageshow", onPageShow);
@@ -1198,6 +1249,10 @@ export function useGameChannel(gameCode: string): {
     };
   }, [gameCode]);
 
+  const sendSongSignal = useCallback((event: SongSignalEvent, roundNumber: number) => {
+    sendSongSignalRef.current?.(event, roundNumber);
+  }, []);
+
   return {
     state,
     status,
@@ -1206,5 +1261,7 @@ export function useGameChannel(gameCode: string): {
     refresh: async () => {
       await refreshRef.current?.();
     },
+    songSignal,
+    sendSongSignal,
   };
 }

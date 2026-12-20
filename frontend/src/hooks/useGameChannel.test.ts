@@ -740,14 +740,17 @@ describe("useGameChannel - subscription", () => {
   it("subscribes to all three tables with the right filter", () => {
     renderHook(() => useGameChannel("ABCDEF"));
     expect(supabaseMock.channel).toHaveBeenCalledWith("game:ABCDEF");
-    expect(channelMock.on).toHaveBeenCalledTimes(3);
-    const tables = channelMock.on.mock.calls.map(
-      (c: unknown[]) => (c[1] as { table: string }).table,
+    // The song_loading / song_playing broadcast bindings on the same channel
+    // are covered in useGameChannel.songSignal.test.ts.
+    const tableCalls = channelMock.on.mock.calls.filter(
+      (c: unknown[]) => c[0] === "postgres_changes",
     );
+    expect(tableCalls).toHaveLength(3);
+    const tables = tableCalls.map((c: unknown[]) => (c[1] as { table: string }).table);
     expect(tables).toContain("active_games");
     expect(tables).toContain("game_teams");
     expect(tables).toContain("game_rounds");
-    for (const call of channelMock.on.mock.calls) {
+    for (const call of tableCalls) {
       const opts = call[1] as { filter: string };
       expect(opts.filter).toBe("game_code=eq.ABCDEF");
     }

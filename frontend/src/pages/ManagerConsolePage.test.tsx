@@ -62,6 +62,7 @@ const telemetry = vi.hoisted(() => {
     rpcDone: vi.fn(),
     loadIssued: vi.fn(),
     playing: vi.fn(),
+    buzzed: vi.fn(),
     fail: vi.fn(),
   };
   return {
@@ -92,6 +93,7 @@ interface MockHandle {
   play: ReturnType<typeof vi.fn>;
   resumeIfPaused: ReturnType<typeof vi.fn>;
   stop: ReturnType<typeof vi.fn>;
+  loadedFraction: ReturnType<typeof vi.fn>;
 }
 
 function makeMockHandle(): MockHandle {
@@ -101,6 +103,7 @@ function makeMockHandle(): MockHandle {
     play: vi.fn(),
     resumeIfPaused: vi.fn(),
     stop: vi.fn(),
+    loadedFraction: vi.fn(() => 0),
   };
 }
 
@@ -127,6 +130,8 @@ let idleLabels: Array<string | undefined> = [];
 // Each player's last `controls` / `holdPlayback` props (the host's buttons).
 let playerControls: Array<boolean | undefined> = [];
 let playerHold: Array<boolean | undefined> = [];
+let playerRecoveryTaps: Array<((kind: "blocked" | "stalled" | "from-start") => void) | undefined> =
+  [];
 
 // Typed accessor (tsconfig has noUncheckedIndexedAccess): the handle is pushed
 // before this is ever read, so a missing index is a test-setup bug.
@@ -145,6 +150,7 @@ vi.mock("../components/YouTubePlayer", () => ({
       onError?: (code: number, videoId: string | null) => void;
       onStartStall?: StartStall;
       onEarlyPause?: (msAfterStart: number) => void;
+      onRecoveryTap?: (kind: "blocked" | "stalled" | "from-start") => void;
       testId?: string;
       idleLabel?: string;
       controls?: boolean;
@@ -174,6 +180,7 @@ vi.mock("../components/YouTubePlayer", () => ({
     onEarlyPauseHandlers[idx] = props.onEarlyPause;
     idleLabels[idx] = props.idleLabel;
     playerControls[idx] = props.controls;
+    playerRecoveryTaps[idx] = props.onRecoveryTap;
     playerHold[idx] = props.holdPlayback;
     if (idx === 0) {
       onReadyHandler = props.onReady ?? null;
@@ -204,6 +211,7 @@ import {
   setManagerToken,
 } from "../lib/managerToken";
 import {
+  channelMock,
   fireGame,
   fireRound,
   fireSubscribed,
@@ -237,6 +245,7 @@ beforeEach(() => {
   idleLabels = [];
   playerControls = [];
   playerHold = [];
+  playerRecoveryTaps = [];
   vi.mocked(selectNextSongDirect).mockReset();
   vi.mocked(peekNextSongDirect).mockReset();
   vi.mocked(awardAttemptDirect).mockReset();
@@ -254,6 +263,7 @@ beforeEach(() => {
   telemetry.handle.rpcDone.mockClear();
   telemetry.handle.loadIssued.mockClear();
   telemetry.handle.playing.mockClear();
+  telemetry.handle.buzzed.mockClear();
   telemetry.handle.fail.mockClear();
   telemetry.markScoreStart.mockClear();
   telemetry.failScore.mockClear();
@@ -725,6 +735,70 @@ describe("ManagerConsolePage", () => {
         expect.objectContaining({ roundNumber: 1, songId: "s1", youtubeId: "abcdefghijk" }),
       ),
     );
+  });
+
+  it("tells the room the round's song is loading, then that it plays", async () => {
+    setHydrate({
+      game: makeActiveGame({ status: "waiting" }),
+      teams: [],
+      rounds: [],
+    });
+    vi.mocked(selectNextSongDirect).mockResolvedValueOnce({
+      round_id: "r1",
+      round_number: 1,
+      song: {
+        id: "s1",
+        title: "T",
+        artist: "A",
+        youtube_id: "abcdefghijk",
+        start_time: 0,
+        is_soundtrack: false,
+      },
+    });
+    renderConsole();
+    await act(async () => {
+      await fireSubscribed();
+    });
+    act(() => {
+      onReadyHandler?.();
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: /start game/i })).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /start game/i }));
+    });
+    await waitFor(() =>
+      expect(channelMock.send).toHaveBeenCalledWith({
+        type: "broadcast",
+        event: "song_loading",
+        payload: { round_number: 1 },
+      }),
+    );
+    expect(channelMock.send).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "song_playing" }),
+    );
+    act(() => onPlayingHandlers[0]?.("statechange"));
+    expect(channelMock.send).toHaveBeenLastCalledWith({
+      type: "broadcast",
+      event: "song_playing",
+      payload: { round_number: 1 },
+    });
+  });
+
+  it("logs the host's recovery taps on the player", async () => {
+    setHydrate({
+      game: makeActiveGame({ status: "playing", round_number: 1 }),
+      teams: [],
+      rounds: [makeRound({ round_number: 1 })],
+    });
+    renderConsole();
+    await act(async () => {
+      await fireSubscribed();
+    });
+    act(() => playerRecoveryTaps[0]?.("stalled"));
+    expect(telemetry.log).toHaveBeenCalledWith("info", "host_recovery_tap", {
+      game_code: "ABCDEF",
+      button: "stalled",
+    });
   });
 
   it("marks a score-start span when a correct answer is scored", async () => {

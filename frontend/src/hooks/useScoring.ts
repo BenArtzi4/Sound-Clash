@@ -217,7 +217,7 @@ export function useScoring(
     const previous = requestedPlayback.current;
     if (previous?.roundNumber === roundNumber && previous.songId === song.id) return;
     requestedPlayback.current = { roundNumber, songId: song.id };
-    loadSongIntoPlayer(song, startPaused);
+    loadSongIntoPlayer(song, startPaused, roundNumber);
   }
 
   useEffect(() => {

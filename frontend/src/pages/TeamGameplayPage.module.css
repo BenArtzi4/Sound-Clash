@@ -173,6 +173,34 @@
   }
 }
 
+/* "Song loading…" (lib/songLoading.ts): the identity chip's flat fill and
+   hairline, centred over the bottom of the buzz area, above the Privacy and
+   Terms strip. pointer-events: none, so a mashing thumb buzzes straight
+   through it. Empty while hidden (kept mounted as a live region), and only
+   then fully transparent. */
+.songLoading {
+  position: absolute;
+  left: 50%;
+  bottom: 3rem;
+  transform: translateX(-50%);
+  z-index: 40;
+  margin: 0;
+  padding: 0.35rem 0.95rem;
+  background: rgba(18, 17, 17, 0.8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--bone);
+  font-size: 0.95rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.songLoading:empty {
+  opacity: 0;
+}
+
 .buzzZone {
   flex: 1 1 0%;
   min-height: 0;

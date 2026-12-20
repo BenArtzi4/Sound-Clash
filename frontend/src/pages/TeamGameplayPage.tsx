@@ -10,6 +10,7 @@ import { Setlist } from "../components/Setlist";
 import { useSlowPending } from "../hooks/useBackendWarmup";
 import { useBuzzer } from "../hooks/useBuzzer";
 import { isGameExpired, useGameChannel } from "../hooks/useGameChannel";
+import { useSongLoading } from "../hooks/useSongLoading";
 import { clearStoredTeam, getStoredTeam } from "../lib/teamStorage";
 import type { GameState } from "../lib/types";
 import styles from "./TeamGameplayPage.module.css";
@@ -65,8 +66,16 @@ export function TeamGameplayPage() {
     }
   }, [stored, gameCode, navigate]);
 
-  const { state, status, finalBoard } = useGameChannel(gameCode);
+  const { state, status, finalBoard, songSignal } = useGameChannel(gameCode);
   const buzzer = useBuzzer(gameCode, stored?.id ?? "", state);
+  // "Song loading…" between the host's song_loading and song_playing for this
+  // round (lib/songLoading.ts). A message only: the BUZZ button never waits
+  // for it. Any lock this phone sees, its own buzz included, hides it.
+  const songLoading = useSongLoading(songSignal, {
+    roundNumber: state?.game.round_number,
+    playing: state?.game.status === "playing",
+    locked: buzzer.isLocked,
+  });
   const slowBuzz = useSlowPending(buzzer.isBuzzing, 500);
   const [pointEvents, setPointEvents] = useState<PointEvent[]>([]);
   const prevScoreRef = useRef<number | null>(null);
@@ -279,6 +288,15 @@ export function TeamGameplayPage() {
           onBuzz={handleBuzz}
         />
       </div>
+
+      {/* Over the bottom of the buzz area, never in its way (no pointer
+          events). Mounted for the whole round and empty while hidden, so a
+          screen reader hears the text when it appears. */}
+      {game?.status === "playing" ? (
+        <p className={styles.songLoading} role="status" data-testid="song-loading">
+          {songLoading ? "Song loading…" : ""}
+        </p>
+      ) : null}
 
       {buzzer.error ? <p className="error">{buzzer.error.message}</p> : null}
 
