@@ -66,7 +66,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
       navigate(pathname + search, { replace: true });
     }
   }, [hash, pathname, search, navigate]);
-  const { state, status, finalBoard, refresh } = useGameChannel(gameCode);
+  const { state, status, finalBoard, refresh, sendSongSignal } = useGameChannel(gameCode);
   const [finishedStart] = useState(() => getFinishedGameStart(gameCode));
   const liveStart = state ? String(Date.parse(state.game.started_at)) : null;
   const resultsGame = state?.game ?? finalBoard?.game;
@@ -113,7 +113,9 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
   // release_buzz_lock / select_next_song / bonus / end / extend) live in two
   // hooks; the page is layout + wiring. handleNextRound drives the player, so
   // scoring takes it as an argument.
-  const hostPlayer = useHostPlayer(gameCode, managerToken, state, player);
+  // sendSongSignal: the host tells the phones and the Display when a round's
+  // song is loading and when it plays (lib/songLoading.ts).
+  const hostPlayer = useHostPlayer(gameCode, managerToken, state, player, sendSongSignal);
   const {
     playerRef,
     onPlayerReady,
@@ -121,6 +123,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     handlePlayerError,
     handleStartStall,
     handleEarlyPause,
+    handleRecoveryTap,
     livePlayer,
   } = hostPlayer;
   const scoring = useScoring(gameCode, managerToken, state, player.ready, hostPlayer, refresh);
@@ -437,6 +440,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
             onError={(code, videoId) => handlePlayerError(code, videoId, currentSong)}
             onStartStall={(info) => handleStartStall(info, currentSong)}
             onEarlyPause={(ms) => handleEarlyPause(ms, currentSong)}
+            onRecoveryTap={handleRecoveryTap}
             idleLabel={idleLabel}
             controls
             holdPlayback={holdPlayback}

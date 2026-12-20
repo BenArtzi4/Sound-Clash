@@ -560,6 +560,33 @@ describe("YouTubePlayer load health", () => {
       );
     });
 
+    it("tells the parent which recovery button the host tapped", async () => {
+      const onRecoveryTap = vi.fn();
+      const { ref, player } = await mount({ controls: true, onRecoveryTap });
+      player.getPlayerState.mockReturnValue(-1);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 63));
+      await advance(10_000);
+      fireEvent.click(screen.getByRole("button", { name: "Play from start" }));
+      expect(onRecoveryTap).toHaveBeenCalledExactlyOnceWith("from-start");
+
+      act(() => ref.current?.loadVideoById("liveVIDEO02", 20));
+      act(() => ref.current?.pause());
+      fireEvent.click(screen.getByRole("button", { name: "Play song" }));
+      expect(onRecoveryTap).toHaveBeenLastCalledWith("blocked");
+    });
+
+    it("reads the loaded fraction of the current load, 0 before any", async () => {
+      const { ref, player } = await mount();
+      player.getVideoLoadedFraction.mockReturnValue(0.4);
+      expect(ref.current?.loadedFraction()).toBe(0);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 10));
+      expect(ref.current?.loadedFraction()).toBe(0.4);
+      player.getVideoLoadedFraction.mockImplementation(() => {
+        throw new Error("player gone");
+      });
+      expect(ref.current?.loadedFraction()).toBe(0);
+    });
+
     it("lets the host play the same song from zero after a no-media cue stall", async () => {
       const { ref, player, rerender } = await mount({ controls: true });
       player.getPlayerState.mockReturnValue(-1);

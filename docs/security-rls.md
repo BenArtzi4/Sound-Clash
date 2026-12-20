@@ -298,6 +298,8 @@ Migration 059 adds token-gated overloads for verdicts and Continue. The public g
 
 **Buzz Broadcast.** The app joins the private `buzz:{game_code}` topic with its anonymous key. Migration 058 grants `anon` Broadcast read access for topics whose game exists, matching the existing game-code access model. The payload is an explicit projection of public game fields. A restrictive INSERT policy blocks `anon` and `authenticated` writes to that namespace, even if another permissive policy is added. The security-definer trigger publishes the committed winner and is unavailable as a browser RPC. Public and private Broadcast topics are isolated by Realtime.
 
+**Song loading Broadcast (public, untrusted by design).** The host console sends `song_loading` / `song_playing` `{ round_number }` on the public `game:{game_code}` channel (`realtime-design.md` §5, `api-contracts.md` §4.3a). A public channel has no Broadcast authorization, so any client that knows the game code can send these events too, or send nothing. That is accepted: nothing trusts them. The worst a forged or missing event can do is show "Song loading…" on the phones and the Display too early or too late, for at most 12 s after a `song_loading`, and only for the round number on screen. The message never blocks a buzz, and no score, lock or round depends on it. Receivers drop any frame whose `round_number` is not a whole number from 1 to 10,000, and render it as fixed text, never as markup.
+
 ## 4. Threat Model
 
 | Threat | Likelihood | Impact | Mitigation |
@@ -308,6 +310,7 @@ Migration 059 adds token-gated overloads for verdicts and Continue. The public g
 | **DoS via game-creation spam** | Medium | Medium (storage growth, FastAPI exhausted) | Rate limit `POST /games` to 10/min/IP at FastAPI; Cloudflare DDoS protection upstream |
 | **DoS via team-join spam** | Medium | Low (UNIQUE constraint catches dupes) | Rate limit `POST /games/.../teams` to 30/min/IP |
 | **DoS via buzz spam** | Low | Low (Postgres handles concurrency) | Postgres MVCC; no app-level rate limit needed |
+| **Forged song_loading / song_playing broadcast** (public `game:` channel) | Low | Very low (the "Song loading…" hint shows early or late, at most 12 s) | Nothing trusts it: never a gate on buzzing or scoring; payload validated; fail-open timer (§3) |
 | **Cross-site request forgery (CSRF)** | Low | Low | No cookies; admin auth is a header (not auto-sent by browser); SameSite N/A |
 | **XSS / display-spoofing via team name** | Low | Medium (admin views injected names) | React auto-escapes; never use `dangerouslySetInnerHTML` for user-supplied content; CSP header; team names sanitized of control/bidi/zero-width chars on join (T5.2, see §8) |
 | **Realtime quota exhaustion** | Medium | Medium (game-day outage) | Alert at 75% utilization; document max-concurrent-games limit |

@@ -298,6 +298,11 @@ describe("telemetry (enabled)", () => {
       expect(player.end).toHaveBeenCalledTimes(1);
       song.rpcDone({ roundNumber: 3, songId: "s1" });
       expect(rpc.end).toHaveBeenCalledTimes(1);
+      if (outcome === "timeout") {
+        // A timed-out load keeps the span open for its late outcome.
+        expect(parent.end).not.toHaveBeenCalled();
+        song.playing("statechange");
+      }
       expect(parent.end).toHaveBeenCalledTimes(1);
     },
   );
@@ -325,6 +330,146 @@ describe("telemetry (enabled)", () => {
       for (const span of [parent, rpc, player]) expect(span.end).toHaveBeenCalledTimes(1);
     },
   );
+
+  describe("after the 8 s timeout (the late watch)", () => {
+    it("records late_playing_ms and the loaded fraction, and still ends at the timeout", async () => {
+      await enable();
+      const i = spanCount();
+      const clock = vi.spyOn(performance, "now");
+      try {
+        clock.mockReturnValue(100);
+        const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+        clock.mockReturnValue(110);
+        song.loadIssued();
+        clock.mockReturnValue(300);
+        song.rpcDone({ roundNumber: 3, songId: "s1" });
+        clock.mockReturnValue(8110);
+        song.playing("timeout", { loadedFraction: 0.25 });
+        const parent = spansFrom(i)[0];
+        expect(parent.setAttribute).toHaveBeenCalledWith("playing_detection", "timeout");
+        expect(parent.setAttribute).toHaveBeenCalledWith("loaded_fraction", 0.25);
+        expect(parent.end).not.toHaveBeenCalled();
+
+        clock.mockReturnValue(12100);
+        song.playing("statechange");
+        expect(parent.setAttribute).toHaveBeenCalledWith("late_playing_ms", 12000);
+        expect(parent.setAttribute).toHaveBeenCalledWith("late_outcome", "playing");
+        expect(parent.setAttribute).not.toHaveBeenCalledWith(
+          "click_to_playing_ms",
+          expect.anything(),
+        );
+        expect(parent.end).toHaveBeenCalledExactlyOnceWith(performance.timeOrigin + 8110);
+        song.playing("poll");
+        expect(parent.end).toHaveBeenCalledTimes(1);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it.each([
+      ["a player error", "error"],
+      ["the next round", "superseded"],
+    ] as const)(
+      "ends on %s with that late_outcome and no new error reason",
+      async (_n, outcome) => {
+        await enable();
+        const i = spanCount();
+        const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+        song.loadIssued();
+        song.rpcDone({ roundNumber: 3 });
+        song.playing("timeout");
+        const parent = spansFrom(i)[0];
+        if (outcome === "error") song.playing("error");
+        else song.fail("superseded");
+        expect(parent.setAttribute).toHaveBeenCalledWith("late_outcome", outcome);
+        expect(parent.setAttribute).not.toHaveBeenCalledWith("error_reason", "superseded");
+        expect(parent.end).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("gives up SONG_LATE_WATCH_MS after the timeout", async () => {
+      vi.useFakeTimers();
+      try {
+        await enable();
+        const i = spanCount();
+        const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+        song.loadIssued();
+        song.rpcDone({ roundNumber: 3 });
+        song.playing("timeout");
+        const parent = spansFrom(i)[0];
+        vi.advanceTimersByTime(tele.SONG_LATE_WATCH_MS - 1);
+        expect(parent.end).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(parent.setAttribute).toHaveBeenCalledWith("late_outcome", "none");
+        expect(parent.end).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends when the page is hidden for good, so the span is not lost", async () => {
+      await enable();
+      const i = spanCount();
+      const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      song.loadIssued();
+      song.rpcDone({ roundNumber: 3 });
+      song.playing("timeout");
+      const parent = spansFrom(i)[0];
+      window.dispatchEvent(new Event("pagehide"));
+      expect(parent.setAttribute).toHaveBeenCalledWith("late_outcome", "pagehide");
+      expect(parent.end).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for a late RPC before it ends", async () => {
+      await enable();
+      const i = spanCount();
+      const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      song.loadIssued();
+      song.playing("timeout");
+      song.playing("statechange");
+      const parent = spansFrom(i)[0];
+      expect(parent.end).not.toHaveBeenCalled();
+      song.rpcDone({ roundNumber: 3 });
+      expect(parent.end).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("buzz_before_playing", () => {
+    it("is false when the song plays before any buzz", async () => {
+      await enable();
+      const i = spanCount();
+      const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      song.loadIssued();
+      song.rpcDone({ roundNumber: 3 });
+      song.playing("statechange");
+      song.buzzed();
+      expect(spansFrom(i)[0].setAttribute).toHaveBeenCalledWith("buzz_before_playing", false);
+      expect(spansFrom(i)[0].setAttribute).not.toHaveBeenCalledWith("buzz_before_playing", true);
+    });
+
+    it("is true when a buzz held the load before PLAYING", async () => {
+      await enable();
+      const i = spanCount();
+      const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      song.loadIssued();
+      song.rpcDone({ roundNumber: 3 });
+      song.buzzed();
+      song.playing("statechange");
+      expect(spansFrom(i)[0].setAttribute).toHaveBeenCalledWith("buzz_before_playing", true);
+    });
+
+    it("counts a buzz during the late watch", async () => {
+      await enable();
+      const i = spanCount();
+      const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      song.loadIssued();
+      song.rpcDone({ roundNumber: 3 });
+      song.playing("timeout");
+      song.buzzed();
+      song.playing("statechange");
+      expect(spansFrom(i)[0].setAttribute).toHaveBeenCalledWith("buzz_before_playing", true);
+    });
+  });
 
   it("startSongStart records the preloaded flag on the parent span", async () => {
     await enable();

@@ -201,6 +201,14 @@ export async function tracedFetch<T extends Response>(
 
 export type SongPickPath = "peek" | "fallback";
 
+/**
+ * How long a song start that hit the 8 s UI timeout keeps watching for the
+ * song to really start (`late_playing_ms`). The span still ends at the
+ * timeout's time, so its duration means what it always did; only its export
+ * waits for the outcome.
+ */
+export const SONG_LATE_WATCH_MS = 30_000;
+
 export interface SongStartHandle {
   /**
    * Call when select_next_song resolves; supplies the round/song identity.
@@ -217,9 +225,21 @@ export interface SongStartHandle {
   }): void;
   /** Call at the point of issuing loadVideoById to the player. */
   loadIssued(): void;
-  /** Call when the player reaches PLAYING or the load times out. */
-  playing(detection: "statechange" | "poll" | "timeout" | "error"): void;
-  /** Call on RPC failure or cancellation. Ends any pending stages, errored. */
+  /**
+   * Call when the player reaches PLAYING or the load times out. A timeout may
+   * pass the player's `loadedFraction` (0..1). After a timeout, a later PLAYING
+   * or error is recorded as the late outcome (`late_playing_ms`).
+   */
+  playing(
+    detection: "statechange" | "poll" | "timeout" | "error",
+    info?: { loadedFraction?: number },
+  ): void;
+  /** Call when a team's buzz lands before the song is PLAYING (it holds the load paused). */
+  buzzed(): void;
+  /**
+   * Call on RPC failure or cancellation. Ends any pending stages, errored. After
+   * a timeout it only ends the late watch, with `late_outcome` = reason.
+   */
   fail(reason: string): void;
 }
 
@@ -227,6 +247,7 @@ const INERT_SONG_START: SongStartHandle = {
   rpcDone: () => {},
   loadIssued: () => {},
   playing: () => {},
+  buzzed: () => {},
   fail: () => {},
 };
 
@@ -245,10 +266,35 @@ export function startSongStart(attrs: {
   let loadToPlaying: Span | undefined;
   let loadStarted = false;
   let done = false;
+  let buzzedBeforePlaying = false;
+  // Set while a timed-out load is still watched for its real start.
+  let lateWatch: { timer: number; onHide: () => void } | null = null;
 
   const finish = (endTime: number): void => {
     done = true;
+    setAttrs(parent, { buzz_before_playing: buzzedBeforePlaying });
     parent.end(endTime);
+  };
+  const finishIfSettled = (): void => {
+    if (!done && lateWatch === null && rpcAt !== undefined && playbackAt !== undefined) {
+      finish(playbackAt);
+    }
+  };
+  const endLateWatch = (outcome: string, lateMs?: number): void => {
+    if (lateWatch === null) return;
+    window.clearTimeout(lateWatch.timer);
+    window.removeEventListener("pagehide", lateWatch.onHide);
+    lateWatch = null;
+    setAttrs(parent, { late_outcome: outcome, late_playing_ms: lateMs });
+    finishIfSettled();
+  };
+  const startLateWatch = (): void => {
+    const onHide = () => endLateWatch("pagehide");
+    lateWatch = {
+      timer: window.setTimeout(() => endLateWatch("none"), SONG_LATE_WATCH_MS),
+      onHide,
+    };
+    window.addEventListener("pagehide", onHide);
   };
 
   return {
@@ -262,7 +308,7 @@ export function startSongStart(attrs: {
         youtube_id: info.youtubeId,
         preloaded: info.preloaded,
       });
-      if (playbackAt !== undefined) finish(playbackAt);
+      finishIfSettled();
     },
     loadIssued() {
       if (done || loadStarted || playbackAt !== undefined) return;
@@ -272,8 +318,18 @@ export function startSongStart(attrs: {
       if (rpcAt !== undefined) startChild(SPAN_OPS.songRpcToLoad, parent, rpcAt)?.end(loadAt);
       loadToPlaying = startChild(SPAN_OPS.songLoadToPlaying, parent, loadAt);
     },
-    playing(detection) {
-      if (done || playbackAt !== undefined || (!loadStarted && detection !== "timeout")) return;
+    playing(detection, info) {
+      if (done) return;
+      if (lateWatch !== null) {
+        // The real outcome of a load that hit the timeout.
+        if (detection === "statechange" || detection === "poll") {
+          endLateWatch("playing", Math.round(performance.now() - started));
+        } else if (detection === "error") {
+          endLateWatch("error");
+        }
+        return;
+      }
+      if (playbackAt !== undefined || (!loadStarted && detection !== "timeout")) return;
       const now = performance.now();
       playbackAt = performance.timeOrigin + now;
       const failed = detection === "timeout" || detection === "error";
@@ -286,11 +342,22 @@ export function startSongStart(attrs: {
         playing_detection: detection,
         click_to_playing_ms: failed ? undefined : now - started,
         error_reason: detection === "error" ? "player_error" : undefined,
+        loaded_fraction: detection === "timeout" ? info?.loadedFraction : undefined,
       });
-      if (rpcAt !== undefined) finish(playbackAt);
+      // A load in flight at the timeout may still start: watch for it.
+      if (detection === "timeout" && loadStarted) startLateWatch();
+      finishIfSettled();
+    },
+    buzzed() {
+      if (done) return;
+      if (playbackAt === undefined || lateWatch !== null) buzzedBeforePlaying = true;
     },
     fail(reason) {
       if (done) return;
+      if (lateWatch !== null) {
+        endLateWatch(reason);
+        return;
+      }
       const failedAt = performance.timeOrigin + performance.now();
       if (rpcAt === undefined) {
         clickToRpc?.setStatus({ code: STATUS_ERROR });

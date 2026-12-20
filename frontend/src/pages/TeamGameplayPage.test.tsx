@@ -9,7 +9,9 @@ vi.mock("../lib/supabase", async () => {
 
 import { _resetServerTime } from "../hooks/useServerTime";
 import type { ActiveGame, Team } from "../lib/types";
+import { SONG_LOADING_FAIL_OPEN_MS, SONG_LOADING_SHOW_DELAY_MS } from "../lib/songLoading";
 import {
+  fireBroadcast,
   fireGame,
   fireStatus,
   fireSubscribed,
@@ -818,6 +820,113 @@ describe("TeamGameplayPage", () => {
         expect(screen.getByText(/this game has ended or expired/i)).toBeInTheDocument(),
       );
       expect(screen.queryByText(/^final results$/i)).not.toBeInTheDocument();
+    });
+  });
+
+  describe("Song loading…", () => {
+    async function playingRound2() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      window.localStorage.setItem(
+        "game:ABCDEF:team",
+        JSON.stringify({ id: "team-1", name: "Alice" }),
+      );
+      const game = makeActiveGame({ status: "playing", round_number: 2, current_round_id: "r2" });
+      setHydrate({
+        game,
+        teams: [makeTeam({ id: "team-1", name: "Alice" }), makeTeam({ id: "team-2", name: "Bob" })],
+        rounds: [makeRound({ id: "r2", round_number: 2 })],
+      });
+      renderAt("/team/ABCDEF");
+      await act(async () => {
+        await fireSubscribed();
+      });
+      await waitFor(() => expect(screen.getByTestId("buzz")).toBeEnabled());
+      return game;
+    }
+
+    async function wait(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    it("shows after the host's song_loading and hides on song_playing", async () => {
+      await playingRound2();
+      const line = screen.getByTestId("song-loading");
+      expect(line).toHaveTextContent("");
+      act(() => fireBroadcast("song_loading", { round_number: 2 }));
+      await wait(SONG_LOADING_SHOW_DELAY_MS);
+      expect(line).toHaveTextContent("Song loading…");
+      act(() => fireBroadcast("song_playing", { round_number: 2 }));
+      expect(line).toHaveTextContent("");
+    });
+
+    it("never blocks the BUZZ button while it shows", async () => {
+      await playingRound2();
+      act(() => fireBroadcast("song_loading", { round_number: 2 }));
+      await wait(SONG_LOADING_SHOW_DELAY_MS);
+      expect(screen.getByTestId("song-loading")).toHaveTextContent("Song loading…");
+      expect(screen.getByTestId("buzz")).toBeEnabled();
+      expect(screen.getByTestId("buzz")).toHaveAttribute("data-tone", "idle");
+    });
+
+    it("hides when a team buzzes, and stays hidden after the lock clears", async () => {
+      const game = await playingRound2();
+      act(() => fireBroadcast("song_loading", { round_number: 2 }));
+      await wait(SONG_LOADING_SHOW_DELAY_MS);
+      const line = screen.getByTestId("song-loading");
+      expect(line).toHaveTextContent("Song loading…");
+      const locked: ActiveGame = {
+        ...game,
+        buzzed_team_id: "team-2",
+        buzz_attempt_id: 2,
+        locked_at: "2026-05-05T12:01:00.000Z",
+      };
+      act(() => fireGame(makePayload("active_games", "UPDATE", { new: locked, old: game })));
+      expect(line).toHaveTextContent("");
+      const unlocked: ActiveGame = { ...game, buzz_attempt_id: 2 };
+      act(() => fireGame(makePayload("active_games", "UPDATE", { new: unlocked, old: locked })));
+      await wait(1000);
+      expect(line).toHaveTextContent("");
+    });
+
+    it("hides on its own when song_playing never comes", async () => {
+      await playingRound2();
+      act(() => fireBroadcast("song_loading", { round_number: 2 }));
+      await wait(SONG_LOADING_SHOW_DELAY_MS);
+      expect(screen.getByTestId("song-loading")).toHaveTextContent("Song loading…");
+      await wait(SONG_LOADING_FAIL_OPEN_MS - SONG_LOADING_SHOW_DELAY_MS);
+      expect(screen.getByTestId("song-loading")).toHaveTextContent("");
+    });
+
+    it("ignores a song_loading for another round", async () => {
+      await playingRound2();
+      act(() => fireBroadcast("song_loading", { round_number: 3 }));
+      await wait(SONG_LOADING_SHOW_DELAY_MS + 100);
+      expect(screen.getByTestId("song-loading")).toHaveTextContent("");
+    });
+
+    it("shows nothing when the host sends nothing (an old host bundle)", async () => {
+      await playingRound2();
+      await wait(SONG_LOADING_FAIL_OPEN_MS);
+      expect(screen.getByTestId("song-loading")).toHaveTextContent("");
+    });
+
+    it("is not on the waiting screen", async () => {
+      window.localStorage.setItem(
+        "game:ABCDEF:team",
+        JSON.stringify({ id: "team-1", name: "Alice" }),
+      );
+      setHydrate({
+        game: makeActiveGame({ status: "waiting" }),
+        teams: [makeTeam({ id: "team-1" })],
+        rounds: [],
+      });
+      renderAt("/team/ABCDEF");
+      await act(async () => {
+        await fireSubscribed();
+      });
+      expect(screen.queryByTestId("song-loading")).toBeNull();
     });
   });
 });

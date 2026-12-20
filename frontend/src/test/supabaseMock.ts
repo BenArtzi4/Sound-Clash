@@ -6,8 +6,13 @@ export type TableName = "active_games" | "game_teams" | "game_rounds";
 
 type SubscribeCallback = (status: string, err?: Error) => void | Promise<void>;
 
+export type BroadcastListener = (message: { event: string; payload: unknown }) => void;
+
 interface State {
   listeners: Record<TableName, ChangeListener<unknown>[]>;
+  // `.on("broadcast", { event }, cb)` bindings, by event, from every channel
+  // the hook has built (the mock has one shared channel object).
+  broadcastListeners: Record<string, BroadcastListener[]>;
   subscribeCallbacks: SubscribeCallback[];
   hydrate: { game: ActiveGame | null; teams: Team[]; rounds: GameRound[] };
   // When set, the active_games hydrate read resolves with this error (the
@@ -54,6 +59,7 @@ const CATALOG_TABLES: ReadonlySet<string> = new Set(["songs", "song_genres"]);
 
 const state: State = {
   listeners: { active_games: [], game_teams: [], game_rounds: [] },
+  broadcastListeners: {},
   subscribeCallbacks: [],
   hydrate: { game: null, teams: [], rounds: [] },
   hydrateError: null,
@@ -70,6 +76,8 @@ export const channelMock = {
   on: vi.fn(),
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
+  // RealtimeChannel.send: resolves "ok" like realtime-js without ack.
+  send: vi.fn(async (_message: unknown) => "ok"),
   // The phoenix channel state realtime-js exposes ("joined", "errored",
   // "closed", ...). Tests set it to say what the library is doing.
   state: "joined",
@@ -84,12 +92,23 @@ export const realtimeMock = {
   connect: vi.fn(),
 };
 
-channelMock.on.mockImplementation(
-  (_event: string, opts: { table: TableName }, cb: ChangeListener<unknown>) => {
-    state.listeners[opts.table].push(cb);
-    return channelMock;
-  },
-);
+// postgres_changes bindings go to their table's listeners, broadcast bindings
+// to their event's.
+function onImpl(
+  type: string,
+  opts: { table?: TableName; event?: string },
+  cb: ChangeListener<unknown> | BroadcastListener,
+) {
+  if (type === "broadcast") {
+    const event = opts.event ?? "";
+    (state.broadcastListeners[event] ??= []).push(cb as BroadcastListener);
+  } else if (opts.table) {
+    state.listeners[opts.table].push(cb as ChangeListener<unknown>);
+  }
+  return channelMock;
+}
+
+channelMock.on.mockImplementation(onImpl);
 
 channelMock.subscribe.mockImplementation((cb: SubscribeCallback) => {
   state.subscribeCallbacks.push(cb);
@@ -194,6 +213,7 @@ export const supabaseMock = {
 
 export function resetSupabaseMock(): void {
   state.listeners = { active_games: [], game_teams: [], game_rounds: [] };
+  state.broadcastListeners = {};
   state.subscribeCallbacks = [];
   state.hydrate = { game: null, teams: [], rounds: [] };
   state.hydrateError = null;
@@ -214,13 +234,10 @@ export function resetSupabaseMock(): void {
   channelMock.on.mockClear();
   channelMock.subscribe.mockClear();
   channelMock.unsubscribe.mockClear();
+  channelMock.send.mockReset();
+  channelMock.send.mockImplementation(async () => "ok");
   channelMock.state = "joined";
-  channelMock.on.mockImplementation(
-    (_event: string, opts: { table: TableName }, cb: ChangeListener<unknown>) => {
-      state.listeners[opts.table].push(cb);
-      return channelMock;
-    },
-  );
+  channelMock.on.mockImplementation(onImpl);
   channelMock.subscribe.mockImplementation((cb: SubscribeCallback) => {
     state.subscribeCallbacks.push(cb);
     return channelMock;
@@ -315,6 +332,12 @@ export async function fireStatus(status: string, err?: Error): Promise<void> {
 
 export function fireGame(payload: PostgresChangePayload<ActiveGame>): void {
   state.listeners.active_games.forEach((cb) => cb(payload as PostgresChangePayload<unknown>));
+}
+
+// A broadcast frame on the channel, the way realtime-js hands it to a
+// `.on("broadcast", { event }, cb)` binding.
+export function fireBroadcast(event: string, payload: unknown): void {
+  (state.broadcastListeners[event] ?? []).forEach((cb) => cb({ event, payload }));
 }
 
 export function fireTeam(payload: PostgresChangePayload<Team>): void {
