@@ -2,7 +2,15 @@
 #
 # Contact point (native Grafana Cloud email) + the #254 "stale buzz-lock
 # repairs" alert rule. This is Grafana's file-provisioning format
-# (apiVersion 1). The read-only MCP in this repo CANNOT apply it, so use ONE of:
+# (apiVersion 1).
+#
+# The live rule was made by hand in the Grafana UI on 2026-07-13, not from this
+# file. This file is its record: every rule field below matches the live rule
+# (uid dfrxyrk8pineoc) as read on 2026-12-20, after its "no data" state was set
+# to OK. Change the live rule first, then this file to match.
+#
+# The read-only MCP in this repo CANNOT apply it. To rebuild the rule on a new
+# stack, use ONE of:
 #
 #   A) UI import — Alerting → Alert rules → "Import alert rules" (paste YAML), and
 #      Alerting → Contact points → "Import" (or create by hand, steps in
@@ -26,13 +34,13 @@ contactPoints:
   - orgId: 1
     name: email-benartzi
     receivers:
-      - uid: sc_email_benartzi
+      - uid: ffrxxw7xi5xq8a
         type: email
         disableResolveMessage: false
         settings:
           # Native Grafana Cloud email — no SMTP config needed on Cloud.
           addresses: benartzi4@gmail.com
-          singleEmail: false # one notification per firing game_code
+          singleEmail: false # each address gets its own mail (there is one)
 
 # --------------------------------------------------------------- alert rules
 groups:
@@ -41,34 +49,24 @@ groups:
     folder: Sound Clash
     interval: 5m # evaluate every 5 minutes
     rules:
-      - uid: sc_stale_buzz_lock_254
-        title: "Sound Clash #254 - stale buzz-lock repairs (>=3 in 30m per game)"
+      # Fires when any one game_code self-heals >=3 dropped Realtime buzz-lock
+      # events in 30m. Each stale_buzz_lock_resynced is a Realtime lock event a
+      # client had to recover from a full re-hydrate because the WebSocket frame
+      # never arrived. A lone one is a flaky phone; >=3 for one game_code in 30m
+      # is an incident. A matching GitHub issue is filed by the
+      # stale-buzz-lock-scan workflow. Investigate Supabase Realtime health and
+      # the game's network conditions. Explore link for the raw lines:
+      # https://prudentcurrant2518.grafana.net/explore?left=%7B%22datasource%22%3A%22grafanacloud-logs%22%2C%22queries%22%3A%5B%7B%22expr%22%3A%22%7Bservice_name%3D%5C%22sound-clash-web%5C%22%2C%20kind%3D%5C%22log%5C%22%7D%20%7C%3D%20%5C%22stale_buzz_lock_resynced%5C%22%20%7C%20logfmt%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-1h%22%2C%22to%22%3A%22now%22%7D%7D
+      - uid: dfrxyrk8pineoc
+        title: "Sound Clash #254 - stale buzz-lock repairs"
         condition: C
-        for: 0m # fire on the first crossing; the burst is already the signal
-        noDataState: OK # no repairs == healthy, not "no data" alarm
-        execErrState: Error
-        labels:
-          team: sound-clash
-          severity: page
-          issue: "254"
-        annotations:
-          summary: >-
-            Game {{ $labels.context_game_code }} self-healed >=3 dropped Realtime
-            buzz-lock events in 30m - systemic issue #254 signal.
-          description: >-
-            Each stale_buzz_lock_resynced is a Realtime lock event a client had to
-            recover from a full re-hydrate because the WebSocket frame never
-            arrived. A lone one is a flaky phone; >=3 for one game_code in 30m is
-            an incident. A matching GitHub issue is filed by the
-            stale-buzz-lock-scan workflow. Investigate Supabase Realtime health
-            and the game's network conditions.
-          runbook_url: https://github.com/BenArtzi4/Sound-Clash/blob/main/observability/README.md
-          grafana_explore: >-
-            https://prudentcurrant2518.grafana.net/explore?left=%7B%22datasource%22%3A%22grafanacloud-logs%22%2C%22queries%22%3A%5B%7B%22expr%22%3A%22%7Bservice_name%3D%5C%22sound-clash-web%5C%22%2C%20kind%3D%5C%22log%5C%22%7D%20%7C%3D%20%5C%22stale_buzz_lock_resynced%5C%22%20%7C%20logfmt%22%2C%22refId%22%3A%22A%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-1h%22%2C%22to%22%3A%22now%22%7D%7D
         data:
+          # The 30m window is the [30m] in the query; this instant query only
+          # needs a short range around the evaluation time.
           - refId: A
+            queryType: instant
             relativeTimeRange:
-              from: 1800 # 30m lookback
+              from: 600
               to: 0
             datasourceUid: grafanacloud-logs
             model:
@@ -76,47 +74,56 @@ groups:
               datasource:
                 type: loki
                 uid: grafanacloud-logs
+              editorMode: code
               expr: 'sum by (context_game_code) (count_over_time({service_name="sound-clash-web", kind="log"} |= "stale_buzz_lock_resynced" | logfmt [30m]))'
+              instant: true
               queryType: instant
               intervalMs: 1000
               maxDataPoints: 43200
-          - refId: B
-            datasourceUid: __expr__
-            relativeTimeRange:
-              from: 0
-              to: 0
-            model:
-              refId: B
-              type: reduce
-              datasource:
-                type: __expr__
-                uid: __expr__
-              expression: A
-              reducer: last
+          # The threshold reads A directly: an instant query already gives one
+          # number per game_code, so there is no reduce step.
           - refId: C
-            datasourceUid: __expr__
+            queryType: expression
             relativeTimeRange:
               from: 0
               to: 0
+            datasourceUid: __expr__
             model:
               refId: C
               type: threshold
               datasource:
                 type: __expr__
                 uid: __expr__
-              expression: B
+              expression: A
               conditions:
                 - evaluator:
                     type: gt
                     params: [2] # value > 2  ==  >= 3 repairs
-
-# --------------------------------------------------------------- notification policy
-# NOT provisioned here on purpose: a provisioned `policies:` block REPLACES the
-# whole root notification tree, which would clobber any other routing. Add the
-# route by hand instead (Alerting -> Notification policies -> New nested policy):
-#   matcher:  team = sound-clash
-#   contact point: email-benartzi
-#   group by: alertname, context_game_code   (so each game emails separately)
-# See observability/README.md for the click-by-click version. If this stack has
-# NO other alerts, you may instead just set email-benartzi as the default
-# contact point.
+                  operator:
+                    type: and
+                  query:
+                    params: [C]
+                  reducer:
+                    type: last
+              intervalMs: 1000
+              maxDataPoints: 43200
+        # No repairs means no rows: that is a healthy (or quiet) site, not an
+        # outage, so "no data" is Normal (OK). It was NoData until 2026-12-20,
+        # which mailed about 6 "no data" alerts a day.
+        noDataState: OK
+        # A failed evaluation (Loki unreachable) alerts. Keep Last State
+        # (KeepLast) would ride out a short Loki blip instead; the live rule
+        # still has Error.
+        execErrState: Error
+        for: 0s # fire on the first crossing; the burst is already the signal
+        isPaused: false
+        labels:
+          team: sound-clash
+        annotations:
+          summary: "Game {{ $labels.context_game_code }} self-healed >=3 dropped Realtime buzz-lock events in 30m (issue #254)"
+          runbook_url: https://github.com/BenArtzi4/Sound-Clash/blob/main/observability/README.md
+        # The rule names its contact point itself, so no notification policy is
+        # needed: the stack's policy tree is the root route only (no nested
+        # routes). Grafana groups these mails by folder and alert name.
+        notification_settings:
+          receiver: email-benartzi
