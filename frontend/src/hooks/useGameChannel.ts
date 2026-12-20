@@ -83,23 +83,39 @@ export const MAX_PENDING_EVENTS = 500;
 // logged 116 channel drops in 38 games, 89% of them on phones; about half came
 // right after the page had been in the background (screen lock, app switch),
 // when the phone had frozen the page and its WebSocket. realtime-js reconnects
-// most of them by itself within a minute. It does not when it has closed the
-// socket "cleanly" (its pagehide handler, or a reconnect timer that fired while
-// the page was hidden) or when the server closed the channel: then the client
-// stayed on the 15 s poll for good, as one live player did for 6+ minutes.
-// So the hook checks for itself: REALTIME_RECOVERY_GRACE_MS after a drop, and
-// then on a backoff, it reopens a closed socket, and from the
-// REALTIME_REBUILD_AFTER_ATTEMPTS-th check (or at once for a closed channel) it
-// replaces the channel with a new one. The SUBSCRIBED hydrate then restores
-// the game as the database has it. Exported for the tests.
+// most of them by itself within a minute. It does not when its pagehide handler
+// has closed the socket "cleanly" and no matching pageshow follows (its
+// visibility handler skips a clean close), or when the server closed the
+// channel: then the client stays on the 15 s poll for good, as one live player
+// did for 6+ minutes. So the hook checks for itself:
+// REALTIME_RECOVERY_GRACE_MS after a drop, and then on a backoff, it reopens a
+// closed socket, and from the REALTIME_REBUILD_AFTER_ATTEMPTS-th check (or at
+// once for a closed channel) it replaces the channel with a new one. The
+// SUBSCRIBED hydrate then restores the game as the database has it. Exported
+// for the tests.
 export const REALTIME_RECOVERY_GRACE_MS = 10_000;
 export const REALTIME_REBUILD_AFTER_ATTEMPTS = 2;
-const REALTIME_RECOVERY_DELAYS_MS = [15_000, 30_000];
+const REALTIME_RECOVERY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000];
 
-/** Wait before the next recovery check, after check number `attempt`. */
+// Each wait after the grace is made up to this much longer, at random. A
+// server-side outage drops every client at once; without the spread their
+// rebuilds would all hit Realtime at the same moment every cycle.
+export const REALTIME_RECOVERY_JITTER = 0.2;
+
+/** Wait before the next recovery check, after check number `attempt` (no jitter). */
 export function realtimeRecoveryDelay(attempt: number): number {
   const last = REALTIME_RECOVERY_DELAYS_MS[REALTIME_RECOVERY_DELAYS_MS.length - 1]!;
   return REALTIME_RECOVERY_DELAYS_MS[attempt - 1] ?? last;
+}
+
+function withJitter(delay: number): number {
+  return Math.round(delay * (1 + REALTIME_RECOVERY_JITTER * Math.random()));
+}
+
+// navigator.onLine is only a hint, but `false` is reliable: the device has no
+// network, so reopening or rebuilding cannot work until it is back.
+function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
 // When the page comes back (visible again, back online, restored from the
@@ -720,6 +736,13 @@ export function useGameChannel(gameCode: string): {
       // A hidden page waits: the phone freezes it anyway, and the resume
       // handler runs this check again once the page is back.
       if (document.hidden) return;
+      // An offline device waits too, without counting a check or logging: the
+      // `online` handler runs this check again when the network is back. The
+      // longest wait stays as a fallback in case that event never comes.
+      if (isOffline()) {
+        scheduleRecovery(withJitter(realtimeRecoveryDelay(Number.MAX_SAFE_INTEGER)));
+        return;
+      }
       outage.attempts += 1;
       const socket = socketState();
       const chState = channelState(channel);
@@ -751,7 +774,7 @@ export function useGameChannel(gameCode: string): {
           void rebuildChannels();
         }
       }
-      scheduleRecovery(realtimeRecoveryDelay(outage.attempts));
+      scheduleRecovery(withJitter(realtimeRecoveryDelay(outage.attempts)));
     }
 
     // Replace the game channel (and the buzz channel, if there is one) with new
@@ -878,7 +901,12 @@ export function useGameChannel(gameCode: string): {
     let channel = openGameChannel();
 
     function subscribeToBuzzLocks(): void {
-      if (buzzChannel) return;
+      // Not while rebuildChannels() waits for the old channels to leave: a
+      // hydrate that lands then would get the old, leaving `buzz:` channel
+      // back from realtime-js (same topic), and subscribe() on it does
+      // nothing, so the hook would keep a dead channel. rebuildChannels()
+      // subscribes the new one itself once the old one is gone.
+      if (buzzChannel || rebuilding) return;
       const generation = ++buzzGeneration;
       buzzDown = false;
       buzzChannel = supabase

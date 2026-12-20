@@ -3,12 +3,15 @@
 // 116 channel drops in a week of real games; some phones never came back and
 // stayed on the 15 s poll).
 //
-// The stuck case is real realtime-js behaviour, reproduced here in a real
-// browser: on `pagehide` the phoenix socket disconnects "cleanly" and only
-// reconnects on a matching `pageshow`; its visibility handler skips a clean
-// close. A page that goes away and comes back without `pageshow` therefore
-// has no socket, and no library timer will ever open one. useGameChannel's
-// own check (REALTIME_RECOVERY_GRACE_MS / RESUME_RECOVERY_DELAY_MS) must.
+// The stuck state is the one realtime-js leaves behind when a `pagehide` is
+// not followed by a matching `pageshow`: the phoenix socket disconnects
+// "cleanly" on `pagehide`, reconnects only on that `pageshow`, and its
+// visibility handler skips a clean close, so no library timer opens a socket
+// again. The events here are synthetic (a real browser that restores a page
+// sends `pageshow`); which real-world sequence leaves phones in this state is
+// not proven. What this proves is that useGameChannel's own check
+// (REALTIME_RECOVERY_GRACE_MS / RESUME_RECOVERY_DELAY_MS) reopens a socket the
+// library left closed.
 //
 // Gated behind the `run-e2e` label like the rest of the Playwright suite.
 // Game control goes through direct RPC (fixtures/realtime-drop.ts): no

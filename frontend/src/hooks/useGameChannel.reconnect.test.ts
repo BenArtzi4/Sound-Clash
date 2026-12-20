@@ -22,6 +22,7 @@ vi.mock("../lib/telemetry", () => telemetry);
 import {
   LOCKED_RESYNC_INTERVAL_MS,
   REALTIME_RECOVERY_GRACE_MS,
+  REALTIME_RECOVERY_JITTER,
   RESUME_RECOVERY_DELAY_MS,
   realtimeRecoveryDelay,
   useGameChannel,
@@ -42,6 +43,26 @@ import {
 
 function logs(message: string) {
   return telemetry.log.mock.calls.filter((call) => call[1] === message);
+}
+
+// The longest the hook can wait after recovery check number `attempt`
+// (the random spread is at most REALTIME_RECOVERY_JITTER of the delay).
+function maxWait(attempt: number): number {
+  return Math.ceil(realtimeRecoveryDelay(attempt) * (1 + REALTIME_RECOVERY_JITTER)) + 10;
+}
+
+function setOnline(online: boolean): void {
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
+}
+
+// The topic of every channel the hook has built, in order. The mock's
+// channel() takes no parameters in its type, so the calls are read as unknown.
+function channelTopics(): unknown[] {
+  return (supabaseMock.channel.mock.calls as unknown[][]).map((call) => call[0]);
+}
+
+function buzzChannelsBuilt(): number {
+  return channelTopics().filter((topic) => topic === "buzz:ABCDEF").length;
 }
 
 function setHidden(hidden: boolean): void {
@@ -78,12 +99,15 @@ beforeEach(() => {
   resetSupabaseMock();
   telemetry.log.mockClear();
   setHidden(false);
+  setOnline(true);
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   setHidden(false);
+  setOnline(true);
 });
 
 async function mountSubscribed() {
@@ -226,7 +250,7 @@ describe("useGameChannel - a dropped Realtime connection", () => {
     });
     expect(supabaseMock.removeChannel).not.toHaveBeenCalled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(realtimeRecoveryDelay(1) + 10);
+      await vi.advanceTimersByTimeAsync(maxWait(1));
     });
     expect(supabaseMock.removeChannel).toHaveBeenCalledTimes(1);
     expect(supabaseMock.channel).toHaveBeenCalledTimes(2);
@@ -337,6 +361,130 @@ describe("useGameChannel - a dropped Realtime connection", () => {
     expect(realtimeMock.connect).toHaveBeenCalledTimes(1);
   });
 
+  it("waits longer between rebuilds the longer the outage lasts", async () => {
+    // Half the random spread: every wait is the delay plus 10 %.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    await mountSubscribed();
+    channelMock.state = "errored";
+    await act(async () => {
+      await fireStatus("CHANNEL_ERROR", new Error("heartbeat timeout"));
+    });
+    const rebuilds = () => logs("realtime_recovery").length;
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    await advance(REALTIME_RECOVERY_GRACE_MS + 10); // check 1: the library may still rejoin
+    expect(rebuilds()).toBe(0);
+    await advance(16_500); // check 2, 15 s + 10 %
+    expect(rebuilds()).toBe(1);
+    await advance(33_000); // check 3, 30 s + 10 %
+    expect(rebuilds()).toBe(2);
+    await advance(65_000); // check 4 is 66 s after check 3, not 30 s
+    expect(rebuilds()).toBe(2);
+    await advance(1_000);
+    expect(rebuilds()).toBe(3);
+    await advance(131_000); // then 132 s, the ceiling
+    expect(rebuilds()).toBe(3);
+    await advance(1_000);
+    expect(rebuilds()).toBe(4);
+    expect(logs("realtime_recovery").map((call) => call[2].action)).toEqual([
+      "rebuild",
+      "rebuild",
+      "rebuild",
+      "rebuild",
+    ]);
+  });
+
+  it("waits while the device is offline and tries again when the network is back", async () => {
+    await mountSubscribed();
+    realtimeMock.socketState = "closed";
+    channelMock.state = "errored";
+    setOnline(false);
+    await act(async () => {
+      await fireStatus("CHANNEL_ERROR", new Error("socket closed: 1006"));
+    });
+    expect(logs("realtime_disconnect")[0]![2]).toMatchObject({ online: "false" });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    // No reopening, no rebuilding and no log line while there is no network.
+    expect(realtimeMock.connect).not.toHaveBeenCalled();
+    expect(supabaseMock.removeChannel).not.toHaveBeenCalled();
+    expect(logs("realtime_recovery")).toHaveLength(0);
+
+    await act(async () => {
+      setOnline(true);
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(RESUME_RECOVERY_DELAY_MS + 10);
+    });
+    expect(realtimeMock.connect).toHaveBeenCalledTimes(1);
+    expect(logs("realtime_recovery")[0]![2]).toMatchObject({
+      action: "connect",
+      attempt: "1",
+      online: "true",
+    });
+  });
+
+  it("does not take back the old buzz channel while a rebuild waits for it to leave", async () => {
+    // A game with Broadcast buzz locks, so the hook also opens the buzz: channel.
+    const game = { ...before, buzz_revision: 1 };
+    setHydrate({ game, teams: [team1, team2], rounds: [round2] });
+    const broadcast = () => {
+      const ch = { ...channelMock, on: vi.fn(), subscribe: vi.fn() };
+      ch.on.mockReturnValue(ch);
+      ch.subscribe.mockReturnValue(ch);
+      return ch;
+    };
+    // Built in this order: game, buzz, then after the rebuild game, buzz.
+    supabaseMock.channel
+      .mockReturnValueOnce(channelMock)
+      .mockReturnValueOnce(broadcast())
+      .mockReturnValueOnce(channelMock)
+      .mockReturnValueOnce(broadcast());
+    const { result } = renderHook(() => useGameChannel("ABCDEF"));
+    await act(async () => {
+      await fireSubscribed();
+    });
+    await waitFor(() => expect(buzzChannelsBuilt()).toBe(1));
+
+    channelMock.state = "errored";
+    await act(async () => {
+      await fireStatus("CHANNEL_ERROR", new Error("heartbeat timeout"));
+    });
+    // Leaving takes a server round trip; realtime-js keeps the leaving channel
+    // in its list and hands it back for the same topic until it is gone.
+    let leave!: () => void;
+    const left = new Promise<void>((resolve) => {
+      leave = resolve;
+    });
+    supabaseMock.removeChannel
+      .mockImplementationOnce(() => left)
+      .mockImplementationOnce(() => left);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REALTIME_RECOVERY_GRACE_MS + 10);
+      await vi.advanceTimersByTimeAsync(maxWait(1)); // check 2: rebuild
+    });
+    expect(supabaseMock.removeChannel).toHaveBeenCalledTimes(2);
+
+    // A snapshot lands while the old channels are still leaving.
+    await act(async () => {
+      await result.current.refresh();
+    });
+    expect(buzzChannelsBuilt()).toBe(1);
+
+    // Once they are gone, the rebuild opens a new game channel and buzz channel.
+    await act(async () => {
+      leave();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(buzzChannelsBuilt()).toBe(2);
+    expect(channelTopics().slice(-2)).toEqual(["game:ABCDEF", "buzz:ABCDEF"]);
+  });
+
   it("stops recovering once unmounted", async () => {
     const { unmount } = await mountSubscribed();
     realtimeMock.socketState = "closed";
@@ -352,9 +500,11 @@ describe("useGameChannel - a dropped Realtime connection", () => {
 });
 
 describe("realtimeRecoveryDelay", () => {
-  it("backs off to a 30 s ceiling", () => {
+  it("backs off to a 120 s ceiling", () => {
     expect(realtimeRecoveryDelay(1)).toBe(15_000);
     expect(realtimeRecoveryDelay(2)).toBe(30_000);
-    expect(realtimeRecoveryDelay(9)).toBe(30_000);
+    expect(realtimeRecoveryDelay(3)).toBe(60_000);
+    expect(realtimeRecoveryDelay(4)).toBe(120_000);
+    expect(realtimeRecoveryDelay(9)).toBe(120_000);
   });
 });
