@@ -163,7 +163,7 @@ GitHub Actions is **unlimited minutes for public repos**, 2,000/mo for private. 
 
 ## 7. Error Tracking: Sentry
 
-**Frontend and backend both report to a single Sentry project.**
+**Frontend and backend report to two projects in the `gba-2o` organization: `sound-clash-frontend` and `sound-clash-backend`.**
 
 ### Why Sentry
 
@@ -176,16 +176,24 @@ GitHub Actions is **unlimited minutes for public repos**, 2,000/mo for private. 
 
 | Layer | What's tracked |
 |---|---|
-| Frontend (browser) | Unhandled errors, React error boundaries |
-| Backend (FastAPI) | Unhandled exceptions, 5xx responses |
+| Frontend (browser) | Unhandled errors and promise rejections; render crashes caught by the app-level `ErrorBoundary`, sent with `reportError()` from `lib/sentry.ts` with the component stack |
+| Backend (FastAPI) | Unhandled exceptions, and ERROR-level log lines (sentry-sdk's logging integration) such as `internal domain error` |
 
 Sentry is **errors only** (`tracesSampleRate: 0` / `traces_sample_rate=0.0`).
-Latency tracing lives in Grafana Cloud — see §7.5.
+Latency tracing lives in Grafana Cloud — see §7.5. Frontend events carry the
+build mode as `environment`.
+
+Until December 2026 the boundary only wrote to the console, so render crashes
+reached Faro but never Sentry, and the frontend project showed no event in 90
+days (its client reports show the SDK loading and sending). On startup the
+backend now writes `sentry: on` or `sentry: off (SENTRY_DSN_BACKEND is not
+set)` to the Render log through uvicorn's logger, so a quiet backend project
+can be told apart from a missing DSN.
 
 ### What we DON'T send
 
 - Game codes (low sensitivity but they're spammy in the dashboard)
-- Team names (user-supplied; could be inappropriate; sanitized via `beforeSend` hook)
+- Team names (user-supplied; could be inappropriate). There is no `beforeSend` hook: events carry only the error, its stack and the page URL, which holds the game code on game pages.
 - Admin passwords (scrubbed by header filters)
 - PII (none collected anyway)
 

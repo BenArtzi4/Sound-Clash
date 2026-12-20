@@ -4,9 +4,11 @@ import type { ActiveGame, GameRound, PostgresChangePayload, Team } from "../lib/
 export type ChangeListener<T> = (payload: PostgresChangePayload<T>) => void;
 export type TableName = "active_games" | "game_teams" | "game_rounds";
 
+type SubscribeCallback = (status: string, err?: Error) => void | Promise<void>;
+
 interface State {
   listeners: Record<TableName, ChangeListener<unknown>[]>;
-  subscribeCallbacks: Array<(status: string) => void | Promise<void>>;
+  subscribeCallbacks: SubscribeCallback[];
   hydrate: { game: ActiveGame | null; teams: Team[]; rounds: GameRound[] };
   // When set, the active_games hydrate read resolves with this error (the
   // shape PostgREST returns on failure) so tests can exercise a failed
@@ -68,6 +70,18 @@ export const channelMock = {
   on: vi.fn(),
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
+  // The phoenix channel state realtime-js exposes ("joined", "errored",
+  // "closed", ...). Tests set it to say what the library is doing.
+  state: "joined",
+};
+
+// The shared Realtime socket (supabase.realtime). connectionState() answers
+// with `socketState`; tests set it to "closed" to stand for a socket the
+// library will not reopen by itself.
+export const realtimeMock = {
+  socketState: "open",
+  connectionState: vi.fn(() => realtimeMock.socketState),
+  connect: vi.fn(),
 };
 
 channelMock.on.mockImplementation(
@@ -77,7 +91,7 @@ channelMock.on.mockImplementation(
   },
 );
 
-channelMock.subscribe.mockImplementation((cb: (status: string) => void) => {
+channelMock.subscribe.mockImplementation((cb: SubscribeCallback) => {
   state.subscribeCallbacks.push(cb);
   return channelMock;
 });
@@ -175,6 +189,7 @@ export const supabaseMock = {
   removeChannel: vi.fn(),
   from: vi.fn((table: TableName) => buildSelect(table)),
   rpc: vi.fn(rpcImpl),
+  realtime: realtimeMock,
 };
 
 export function resetSupabaseMock(): void {
@@ -199,16 +214,25 @@ export function resetSupabaseMock(): void {
   channelMock.on.mockClear();
   channelMock.subscribe.mockClear();
   channelMock.unsubscribe.mockClear();
+  channelMock.state = "joined";
   channelMock.on.mockImplementation(
     (_event: string, opts: { table: TableName }, cb: ChangeListener<unknown>) => {
       state.listeners[opts.table].push(cb);
       return channelMock;
     },
   );
-  channelMock.subscribe.mockImplementation((cb: (status: string) => void) => {
+  channelMock.subscribe.mockImplementation((cb: SubscribeCallback) => {
     state.subscribeCallbacks.push(cb);
     return channelMock;
   });
+  realtimeMock.socketState = "open";
+  realtimeMock.connectionState.mockClear();
+  realtimeMock.connect.mockClear();
+}
+
+/** How many subscribe callbacks the hook has registered (one per channel built). */
+export function subscribeCallbackCount(): number {
+  return state.subscribeCallbacks.length;
 }
 
 export function setHydrate(data: {
@@ -280,9 +304,12 @@ export async function fireSubscribed(): Promise<void> {
   }
 }
 
-export async function fireStatus(status: string): Promise<void> {
+// Fires `status` on every channel the hook has built, oldest first, the way
+// realtime-js errors every channel on one socket when that socket closes. A
+// hook that replaced its channel must ignore the old one's callbacks.
+export async function fireStatus(status: string, err?: Error): Promise<void> {
   for (const cb of state.subscribeCallbacks) {
-    await cb(status);
+    await cb(status, err);
   }
 }
 

@@ -896,12 +896,15 @@ describe("useGameChannel - subscription", () => {
     await waitFor(() => expect(result.current.status).toBe("reconnecting"));
   });
 
-  it("flips to idle on CLOSED", async () => {
+  // An unexpected CLOSED (the server closed the channel) used to park the hook
+  // in "idle" on the poll for good: realtime-js never rejoins a closed channel.
+  // It is a drop now, and the hook rebuilds the channel (useGameChannel.reconnect.test.ts).
+  it("flips to reconnecting on an unexpected CLOSED", async () => {
     const { result } = renderHook(() => useGameChannel("ABCDEF"));
     await act(async () => {
       await fireStatus("CLOSED");
     });
-    await waitFor(() => expect(result.current.status).toBe("idle"));
+    await waitFor(() => expect(result.current.status).toBe("reconnecting"));
   });
 
   it("removes channel on unmount", () => {

@@ -7,10 +7,21 @@
 
 import { env } from "./env";
 
-// An uncaught error captured before the Sentry SDK was ready.
-type Buffered = { kind: "error" | "rejection"; value: unknown };
+// An error captured before the Sentry SDK was ready: uncaught ("error",
+// "rejection") or handed in by reportError ("caught", with its extra data).
+type Buffered = {
+  kind: "error" | "rejection" | "caught";
+  value: unknown;
+  extra?: Record<string, string>;
+};
+
+// The part of the SDK this module uses once it has loaded.
+type SentryApi = {
+  captureException: (error: unknown, hint?: { extra?: Record<string, string> }) => unknown;
+};
 
 let buffer: Buffered[] | null = null;
+let sdk: SentryApi | null = null;
 let onError: ((e: ErrorEvent) => void) | null = null;
 let onRejection: ((e: PromiseRejectionEvent) => void) | null = null;
 
@@ -56,8 +67,12 @@ export async function loadSentry(): Promise<void> {
     // sets never both report the same later error (Sentry.init installs its own
     // window listeners). Draining `pending` after init replays the early ones.
     detach();
-    Sentry.init({ dsn, tracesSampleRate: 0 });
-    for (const item of pending) Sentry.captureException(item.value);
+    Sentry.init({ dsn, tracesSampleRate: 0, environment: import.meta.env.MODE });
+    sdk = Sentry;
+    for (const item of pending) {
+      if (item.extra) Sentry.captureException(item.value, { extra: item.extra });
+      else Sentry.captureException(item.value);
+    }
   } catch {
     // Sentry is best-effort; a load/init failure must not affect gameplay.
     detach();
@@ -66,8 +81,30 @@ export async function loadSentry(): Promise<void> {
   }
 }
 
+/**
+ * Report an error the app caught itself, so it never reached the global
+ * handlers. The app-level ErrorBoundary is the one caller: React swallows a
+ * render crash there, so without this Sentry never hears of it (the frontend
+ * project had no event in 90 days while Faro recorded render crashes, among
+ * them a host-console TypeError). Buffered until the SDK has loaded. Never
+ * throws; a no-op when Sentry is disabled.
+ */
+export function reportError(error: unknown, extra?: Record<string, string>): void {
+  try {
+    if (sdk) {
+      if (extra) sdk.captureException(error, { extra });
+      else sdk.captureException(error);
+    } else if (buffer) {
+      buffer.push({ kind: "caught", value: error, extra });
+    }
+  } catch {
+    // Error reporting must never break the app.
+  }
+}
+
 // Test-only: reset module state between tests.
 export function _resetSentry(): void {
   detach();
   buffer = null;
+  sdk = null;
 }

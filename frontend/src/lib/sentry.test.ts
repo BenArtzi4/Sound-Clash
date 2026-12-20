@@ -41,6 +41,13 @@ function grabErrorHandler(): (e: { error: unknown }) => void {
 }
 
 describe("sentry (disabled — VITE_SENTRY_DSN unset)", () => {
+  it("reportError is a no-op", () => {
+    disable();
+    h.captureException.mockClear();
+    sentry.reportError(new Error("nobody listens"));
+    expect(h.captureException).not.toHaveBeenCalled();
+  });
+
   it("installErrorBuffer attaches no listeners and loadSentry never inits", async () => {
     disable();
     h.init.mockClear();
@@ -96,6 +103,51 @@ describe("sentry (enabled)", () => {
     });
     sentry.installErrorBuffer();
     await expect(sentry.loadSentry()).resolves.toBeUndefined();
+  });
+
+  it("tags events with the build mode", async () => {
+    enable();
+    h.init.mockClear();
+    await sentry.loadSentry();
+    expect(h.init).toHaveBeenCalledWith(
+      expect.objectContaining({ environment: import.meta.env.MODE }),
+    );
+  });
+
+  // React's error boundary swallows a render crash before it reaches
+  // window.onerror, so Sentry's global handler never saw one: the frontend
+  // project had no event in 90 days while Faro recorded render crashes.
+  it("reportError sends a caught error once the SDK is loaded", async () => {
+    enable();
+    h.captureException.mockClear();
+    await sentry.loadSentry();
+    const err = new Error("render boom");
+    sentry.reportError(err, { componentStack: "at Page" });
+    expect(h.captureException).toHaveBeenCalledWith(err, {
+      extra: { componentStack: "at Page" },
+    });
+  });
+
+  it("reportError buffers a caught error until the SDK loads", async () => {
+    enable();
+    h.captureException.mockClear();
+    sentry.installErrorBuffer();
+    const err = new Error("early render boom");
+    sentry.reportError(err, { componentStack: "at Page" });
+    expect(h.captureException).not.toHaveBeenCalled();
+    await sentry.loadSentry();
+    expect(h.captureException).toHaveBeenCalledWith(err, {
+      extra: { componentStack: "at Page" },
+    });
+  });
+
+  it("reportError never throws, even when the SDK does", async () => {
+    enable();
+    await sentry.loadSentry();
+    h.captureException.mockImplementationOnce(() => {
+      throw new Error("sdk broke");
+    });
+    expect(() => sentry.reportError(new Error("x"))).not.toThrow();
   });
 
   it("loadSentry works with nothing buffered", async () => {
