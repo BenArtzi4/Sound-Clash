@@ -71,10 +71,14 @@ Faro tags every signal `service_name="sound-clash-web"`,
 ## 2. Email alert — systemic #254
 
 - File: [`alerts/alerting-provisioning.yaml`](alerts/alerting-provisioning.yaml)
-- Rule `sc_stale_buzz_lock_254`: fires when **any one `game_code` self-heals ≥3
-  dropped Realtime buzz-lock events in 30 min**, evaluated every 5 min. A lone
-  repair is one flaky phone; ≥3 in one game is an incident. Contact point
-  `email-benartzi` → `benartzi4@gmail.com` (native Grafana Cloud email).
+- Rule **Sound Clash #254 - stale buzz-lock repairs** (uid `dfrxyrk8pineoc`):
+  fires when **any one `game_code` self-heals ≥3 dropped Realtime buzz-lock
+  events in 30 min**, evaluated every 5 min. A lone repair is one flaky phone;
+  ≥3 in one game is an incident. Contact point `email-benartzi` →
+  `benartzi4@gmail.com` (native Grafana Cloud email).
+- The live rule was made by hand in the Grafana UI on 2026-07-13. The file is
+  its record (every rule field matches the live rule as read on 2026-12-20), not
+  where it came from: change the live rule first, then the file to match.
 
 **Apply — pick one:**
 
@@ -83,12 +87,19 @@ Faro tags every signal `service_name="sound-clash-web"`,
   Test (you get an email) → Save.
 - **UI (rule):** Alerting → **Alert rules → New / Import** → paste the `groups:`
   block, or build by hand: datasource `grafanacloud-logs`, query
-  `sum by (context_game_code) (count_over_time({service_name="sound-clash-web", kind="log"} |= "stale_buzz_lock_resynced" | logfmt [30m]))`,
-  reduce **last**, threshold **IS ABOVE 2** (= ≥3), evaluate every **5m**,
-  folder **Sound Clash**, `for: 0`.
-- **UI (route):** Alerting → **Notification policies → New nested policy** →
-  matcher `team = sound-clash` → contact point `email-benartzi`, group by
-  `alertname, context_game_code`.
+  `sum by (context_game_code) (count_over_time({service_name="sound-clash-web", kind="log"} |= "stale_buzz_lock_resynced" | logfmt [30m]))`
+  (instant), threshold **IS ABOVE 2** (= ≥3) on that query, evaluate every
+  **5m**, folder **Sound Clash**, group `sound-clash-vitals`, pending period
+  **0s**, label `team = sound-clash`, contact point **`email-benartzi`** (set on
+  the rule itself, so no notification policy is needed).
+  - **Alert state if no data → Normal** (`noDataState: OK`). The query returns no
+    rows when no game repaired a buzz-lock, so an empty Loki result on a quiet
+    site is not an outage. Until 2026-12-20 the rule had No Data here, which
+    mailed about 6 "no data" alerts a day.
+  - **Alert state if execution error:** the live rule has **Error** (an alert
+    when Loki cannot be queried). Optional: **Keep Last State** rides out a
+    short Loki blip without a mail; if you set it, change `execErrState` to
+    `KeepLast` in the file too.
 - **Or via the provisioning API** with an Editor SA token — see the header of
   `alerting-provisioning.yaml`.
 
