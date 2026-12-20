@@ -57,10 +57,6 @@ export interface Scoring {
   handleContinueRound: () => Promise<void>;
   handleWrong: () => Promise<void>;
   handleNextRound: () => Promise<void>;
-  // A video YouTube will not play for this host: whether the round's song may
-  // be skipped, and the skip itself (an automatic Next round).
-  canSkipSong: (videoId: string) => boolean;
-  skipUnplayableSong: (code: number, videoId: string) => void;
   handleExtendGame: () => Promise<void>;
   handleBonus: (teamId: string, teamName: string) => Promise<void>;
   performEnd: () => Promise<void>;
@@ -85,7 +81,6 @@ export function useScoring(
     beginSongStart,
     beginRoundCommit,
     endRoundCommit,
-    noteAutoSkip,
   } = hostPlayer;
 
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
@@ -537,47 +532,7 @@ export function useScoring(
     }
   }
 
-  // A video YouTube refuses to play for this host (useHostPlayer's
-  // UNPLAYABLE_CODES) leaves the room in a silent round until the host reads a
-  // toast and taps Next round. No retry can fix it, so the console moves on by
-  // itself. An in-tap load can fail before select_next_song has answered; the
-  // failed video is then kept here and the effect below skips it once the
-  // round is recorded.
-  const pendingSkipRef = useRef<{ code: number; videoId: string } | null>(null);
-
-  // Whether the round's song may be skipped now (or once the round being
-  // recorded has settled): the game is on, no team holds the buzz, no verdict
-  // is on its way, and the failed video is the round's song.
-  function canSkipSong(videoId: string): boolean {
-    const game = latestGame.current;
-    if (!managerToken || !game || game.status === "ended") return false;
-    if (game.buzzed_team_id != null || verdictsInFlightRef.current > 0) return false;
-    if (nextRoundInFlightRef.current !== null) return true;
-    return currentSong?.youtube_id === videoId;
-  }
-
-  function skipUnplayableSong(code: number, videoId: string) {
-    if (nextRoundInFlightRef.current !== null) {
-      pendingSkipRef.current = { code, videoId };
-      return;
-    }
-    noteAutoSkip(code, videoId, currentSong);
-    void handleNextRound(true);
-  }
-
-  useEffect(() => {
-    if (advancingFromRound !== null) return;
-    const pending = pendingSkipRef.current;
-    if (!pending) return;
-    pendingSkipRef.current = null;
-    if (canSkipSong(pending.videoId)) skipUnplayableSong(pending.code, pending.videoId);
-    // Runs when a Next round settles; the functions read the current render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [advancingFromRound]);
-
-  // `auto`: the console is skipping a video that cannot play (the player's
-  // error toast already said so).
-  async function handleNextRound(auto = false) {
+  async function handleNextRound() {
     // The round must stay open until every already-sent verdict settles.
     if (
       verdictsInFlightRef.current > 0 ||
@@ -602,7 +557,7 @@ export function useScoring(
     const peeked = peekedRef.current?.expected_round === expectedRound ? peekedRef.current : null;
     peekedRef.current = null;
     const songStart = beginSongStart(peeked ? "peek" : "fallback");
-    if (!auto) toast("Loading next round...", { variant: "info" });
+    toast("Loading next round...", { variant: "info" });
     // Snapshot for the rollback in the catch below: the song card that was up
     // before the in-tap start.
     const prevSong = currentSong;
@@ -799,9 +754,7 @@ export function useScoring(
     handleCorrectSoundtrack,
     handleContinueRound,
     handleWrong,
-    handleNextRound: () => handleNextRound(),
-    canSkipSong,
-    skipUnplayableSong,
+    handleNextRound,
     handleExtendGame,
     handleBonus,
     performEnd,
