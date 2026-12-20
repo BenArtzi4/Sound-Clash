@@ -116,7 +116,8 @@ test("teams and the Display see Song loading… until the host's song plays, and
   const buzz = team.page.getByTestId("buzz");
 
   try {
-    // Round 1: the song is loading, then plays.
+    // Round 1: the song is loading (the fake never plays until told, so the
+    // wait passes the 2 s show delay), then plays.
     await advanceRound(host);
     await expect(phoneLine).toHaveText("Song loading…", { timeout: 10_000 });
     await expect(tvLine).toHaveText("Song loading…", { timeout: 10_000 });
@@ -128,11 +129,14 @@ test("teams and the Display see Song loading… until the host's song plays, and
     await host.evaluate(() => window.fakeYouTubePlayer!.startPlaying());
     await expect(phoneLine).toHaveText("", { timeout: 5_000 });
     await expect(tvLine).toHaveText("", { timeout: 5_000 });
-    // Hidden by the host's song_playing, well before the 12 s fail-open.
-    expect(Date.now() - shownAt).toBeLessThan(9_000);
+    // Hidden by the host's song_playing, not by the 12 s fail-open: that
+    // would come about 10 s after the message showed (12 s minus the 2 s
+    // show delay), and song_playing lands within a second of startPlaying.
+    expect(Date.now() - shownAt).toBeLessThan(6_000);
 
-    // Round 2: a buzz while the song is still loading hides it, and it stays
-    // hidden after the host releases the buzz.
+    // Round 2: a buzz while the song is still loading (after the 2 s delay,
+    // before the host's 8 s start timeout) hides it, and it stays hidden after
+    // the host releases the buzz.
     await advanceRound(host);
     await expect(phoneLine).toHaveText("Song loading…", { timeout: 10_000 });
     await buzz.click();

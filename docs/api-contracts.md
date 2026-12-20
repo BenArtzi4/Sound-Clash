@@ -795,7 +795,7 @@ The host console also sends two Realtime **Broadcast** events on the same public
 | `song_loading` | `{ "round_number": 4 }` | the host requests the round's song load at Next round / Start game |
 | `song_playing` | `{ "round_number": 4 }` | that load reaches PLAYING, errors, hits the 8 s song-start timeout, or is dropped |
 
-`round_number` is the round the song belongs to: a whole number from 1 to 10,000. Receivers drop anything else. Team phones and the Display show "Song loading…" between the two events for the round on screen, after a 1 s delay, and hide it on `song_playing`, a buzz lock, a new round, or 12 s after `song_loading`. It is a hint, never a gate: no client blocks or delays a buzz on it, and the server does not know these events exist. Rules and fail-safes: `realtime-design.md` §5 "Song loading signal"; trust: `security-rls.md` §3.
+`round_number` is the round the song belongs to: a whole number from 1 to 10,000. Receivers drop anything else. Team phones and the Display show "Song loading…" between the two events for the round on screen, after a 2 s delay, and hide it on `song_playing`, a buzz lock, a new round, or 12 s after `song_loading`. It is a hint, never a gate: no client blocks or delays a buzz on it, and the server does not know these events exist. Rules and fail-safes: `realtime-design.md` §5 "Song loading signal"; trust: `security-rls.md` §3.
 
 ### 4.4 Reconnection
 
