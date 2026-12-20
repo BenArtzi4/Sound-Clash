@@ -525,6 +525,13 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   // host emits once a video plays.
   useEffect(() => {
     let cancelled = false;
+    // The YT.Player as constructed. YouTube attaches pauseVideo, playVideo and
+    // the other methods to it only at the handshake, just before onReady, so
+    // playerRef (which every call goes through) is set only in onReady: a buzz
+    // that pauses the player before then is a no-op, and the song the parent
+    // queued until onReady is loaded paused (useHostPlayer's onPlayerReady).
+    // This one is kept so cleanup can destroy a player that never got ready.
+    let constructed: YTPlayer | null = null;
     const playerInit = startPlayerInit();
     async function initPlayer(): Promise<void> {
       const apiCached = !!window.YT?.Player;
@@ -543,10 +550,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       await iframeLoad.promise;
       const iframe = containerRef.current;
       if (cancelled || !iframe) return;
-      playerRef.current = new YT.Player(iframe, {
+      constructed = new YT.Player(iframe, {
         events: {
           onReady: () => {
             if (cancelled) return;
+            playerRef.current = constructed;
             setErrorCode(null);
             setLoaded(true);
             playerInit.ready();
@@ -642,8 +650,10 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       }
       cancelStartWatch();
       if (seekFlashTimerRef.current !== null) window.clearTimeout(seekFlashTimerRef.current);
-      playerRef.current?.destroy();
+      const player = constructed;
+      constructed = null;
       playerRef.current = null;
+      if (typeof player?.destroy === "function") player.destroy();
     };
   }, [cancelStartWatch, iframeLoad, isCurrentVideo, setRecovery]);
 

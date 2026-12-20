@@ -33,7 +33,10 @@ let lastConfig: {
   };
 } | null = null;
 
-function installFakeYT() {
+// `methodsAtReady`: like the real IFrame API, the constructed object has only
+// `destroy` until the handshake; `pauseVideo`, `playVideo` and the rest are
+// attached just before onReady fires.
+function installFakeYT({ methodsAtReady = false }: { methodsAtReady?: boolean } = {}) {
   function FakePlayer(
     _el: HTMLElement,
     config: {
@@ -45,7 +48,7 @@ function installFakeYT() {
       };
     },
   ): FakeYTPlayer {
-    const instance: FakeYTPlayer = {
+    const methods: FakeYTPlayer = {
       loadVideoById: vi.fn(),
       cueVideoById: vi.fn(),
       getVideoData: vi.fn(() => ({})),
@@ -62,6 +65,19 @@ function installFakeYT() {
       getVideoLoadedFraction: vi.fn(() => 0),
       destroy: vi.fn(),
     };
+    let instance = methods;
+    if (methodsAtReady) {
+      instance = { destroy: methods.destroy } as unknown as FakeYTPlayer;
+      const events = config.events ?? {};
+      const onReady = events.onReady;
+      config.events = {
+        ...events,
+        onReady: () => {
+          Object.assign(instance, methods);
+          onReady?.();
+        },
+      };
+    }
     lastConfig = config;
     lastPlayer = instance;
     return instance;
@@ -111,6 +127,7 @@ describe("YouTubePlayer", () => {
     const { container } = render(<YouTubePlayer ref={ref} />);
     await flushIframeLoad(container);
     await waitFor(() => expect(lastPlayer).not.toBeNull());
+    act(() => lastConfig?.events?.onReady?.());
     ref.current?.loadVideoById("abcdefghijk", 12);
     ref.current?.play();
     ref.current?.pause();
@@ -130,6 +147,7 @@ describe("YouTubePlayer", () => {
     const { container } = render(<YouTubePlayer ref={ref} noCover />);
     await flushIframeLoad(container);
     await waitFor(() => expect(lastPlayer).not.toBeNull());
+    act(() => lastConfig?.events?.onReady?.());
 
     // Playing (1): no resume — nothing to do.
     lastPlayer?.getPlayerState.mockReturnValue(1);
@@ -401,6 +419,7 @@ describe("YouTubePlayer", () => {
     const { container } = render(<YouTubePlayer ref={ref} noCover onPlaying={onPlaying} />);
     await flushIframeLoad(container);
     await waitFor(() => expect(lastConfig).not.toBeNull());
+    act(() => lastConfig?.events?.onReady?.());
     act(() => {
       ref.current?.loadVideoById("b", 7);
     });
@@ -451,6 +470,51 @@ describe("YouTubePlayer", () => {
     });
     await flushIframeLoad(container);
     await waitFor(() => expect(lastPlayer).not.toBeNull());
+  });
+});
+
+// The real IFrame API attaches pauseVideo, playVideo and the other methods to
+// the YT.Player object only at the handshake, just before onReady. A team can
+// buzz in that window (say right after a host reload), and the console pauses
+// the player on every buzz, so the handle must be safe to call before ready.
+describe("YouTubePlayer before the player is ready", () => {
+  async function constructed() {
+    installFakeYT({ methodsAtReady: true });
+    const ref = createRef<YouTubePlayerHandle>();
+    const utils = render(<YouTubePlayer ref={ref} noCover controls />);
+    await flushIframeLoad(utils.container);
+    await waitFor(() => expect(lastConfig).not.toBeNull());
+    const player = lastPlayer;
+    if (!player) throw new Error("player not constructed");
+    return { ref, player, ...utils };
+  }
+
+  it("lets every handle call through before onReady without throwing", async () => {
+    const { ref, player } = await constructed();
+    expect(player.pauseVideo).toBeUndefined();
+    act(() => {
+      ref.current?.pause();
+      ref.current?.play();
+      ref.current?.resumeIfPaused();
+      ref.current?.stop();
+      ref.current?.loadVideoById("abcdefghijk", 12, true);
+    });
+    expect(ref.current?.loadedFraction()).toBe(0);
+  });
+
+  it("calls the YouTube methods once the player is ready", async () => {
+    const { ref, player } = await constructed();
+    act(() => ref.current?.pause());
+    act(() => lastConfig?.events?.onReady?.());
+    expect(player.pauseVideo).not.toHaveBeenCalled();
+    act(() => ref.current?.pause());
+    expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+  });
+
+  it("destroys a player that never became ready on unmount", async () => {
+    const { player, unmount } = await constructed();
+    unmount();
+    expect(player.destroy).toHaveBeenCalledTimes(1);
   });
 });
 

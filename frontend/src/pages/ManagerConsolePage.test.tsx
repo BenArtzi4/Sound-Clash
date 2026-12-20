@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forwardRef, useImperativeHandle, useRef } from "react";
+import { forwardRef, type Ref, useImperativeHandle, useRef } from "react";
+import type { YouTubePlayerHandle } from "../components/YouTubePlayer";
 
 vi.mock("../lib/supabase", async () => {
   const mod = await import("../test/supabaseMock");
@@ -85,6 +86,9 @@ vi.mock("../lib/telemetry", () => ({
   // The invite's clicks go through lib/funnel's trackCta.
   trackEvent: vi.fn(),
   trackView: vi.fn(),
+  // The real YouTubePlayer (realPlayer below). A plain function, so
+  // afterEach's clearAllMocks cannot drop its return value.
+  startPlayerInit: () => ({ apiLoaded: () => {}, ready: () => {} }),
 }));
 
 interface MockHandle {
@@ -141,22 +145,26 @@ function handle(i: number): MockHandle {
   return h;
 }
 
-vi.mock("../components/YouTubePlayer", () => ({
-  YouTubePlayer: forwardRef<
-    MockHandle,
-    {
-      onReady?: () => void;
-      onPlaying?: (d: "statechange" | "poll") => void;
-      onError?: (code: number, videoId: string | null) => void;
-      onStartStall?: StartStall;
-      onEarlyPause?: (msAfterStart: number) => void;
-      onRecoveryTap?: (kind: "blocked" | "stalled" | "from-start") => void;
-      testId?: string;
-      idleLabel?: string;
-      controls?: boolean;
-      holdPlayback?: boolean;
-    }
-  >((props, ref) => {
+interface MockPlayerProps {
+  onReady?: () => void;
+  onPlaying?: (d: "statechange" | "poll") => void;
+  onError?: (code: number, videoId: string | null) => void;
+  onStartStall?: StartStall;
+  onEarlyPause?: (msAfterStart: number) => void;
+  onRecoveryTap?: (kind: "blocked" | "stalled" | "from-start") => void;
+  testId?: string;
+  idleLabel?: string;
+  controls?: boolean;
+  holdPlayback?: boolean;
+}
+
+// A test that sets this renders the real YouTubePlayer over a fake IFrame API
+// (installHandshakeYT) instead of the mock handle.
+let realPlayer = false;
+
+vi.mock("../components/YouTubePlayer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../components/YouTubePlayer")>();
+  const MockPlayer = forwardRef<MockHandle, MockPlayerProps>((props, ref) => {
     const idxRef = useRef<number | null>(null);
     if (idxRef.current === null) {
       idxRef.current = playerHandles.length;
@@ -188,8 +196,47 @@ vi.mock("../components/YouTubePlayer", () => ({
     }
     useImperativeHandle(ref, () => handle(idx), [idx]);
     return <div data-testid={props.testId ?? "yt-player"} />;
-  }),
-}));
+  });
+  return {
+    YouTubePlayer: forwardRef<MockHandle, MockPlayerProps>((props, ref) =>
+      realPlayer ? (
+        <actual.YouTubePlayer ref={ref as unknown as Ref<YouTubePlayerHandle>} {...props} />
+      ) : (
+        <MockPlayer ref={ref} {...props} />
+      ),
+    ),
+  };
+});
+
+// The real IFrame API: the YT.Player object gets pauseVideo, playVideo and the
+// other methods only at the handshake, just before onReady.
+function installHandshakeYT() {
+  const methods = {
+    loadVideoById: vi.fn(),
+    cueVideoById: vi.fn(),
+    pauseVideo: vi.fn(),
+    playVideo: vi.fn(),
+    stopVideo: vi.fn(),
+    unMute: vi.fn(),
+    getPlayerState: vi.fn(() => -1),
+    getVideoLoadedFraction: vi.fn(() => 0),
+  };
+  const fake: { player: Record<string, unknown> | null; ready: () => void } = {
+    player: null,
+    ready: () => {},
+  };
+  function Player(_el: HTMLElement, config: { events?: { onReady?: () => void } }) {
+    const player: Record<string, unknown> = { destroy: vi.fn() };
+    fake.player = player;
+    fake.ready = () => {
+      Object.assign(player, methods);
+      config.events?.onReady?.();
+    };
+    return player;
+  }
+  (window as unknown as { YT?: unknown }).YT = { Player };
+  return { fake, methods };
+}
 
 import { endGame } from "../lib/api";
 import {
@@ -246,6 +293,8 @@ beforeEach(() => {
   playerControls = [];
   playerHold = [];
   playerRecoveryTaps = [];
+  realPlayer = false;
+  delete (window as unknown as { YT?: unknown }).YT;
   vi.mocked(selectNextSongDirect).mockReset();
   vi.mocked(peekNextSongDirect).mockReset();
   vi.mocked(awardAttemptDirect).mockReset();
@@ -3836,5 +3885,65 @@ describe("ManagerConsolePage", () => {
         `/manager/game/ABCDEF#mt=${TOKEN}`,
       );
     });
+  });
+});
+
+// The real YouTubePlayer, so the gap between the YT.Player construction and
+// its onReady is the real one: a buzz in that gap (say right after a host
+// reload) must not take the console down.
+describe("ManagerConsolePage with the real player", () => {
+  it("keeps the console up when a team buzzes before the player is ready, then cues the song paused", async () => {
+    realPlayer = true;
+    const { fake, methods } = installHandshakeYT();
+    setHydrate({
+      game: makeActiveGame({
+        status: "playing",
+        current_round_id: "r1",
+        current_song_id: "song-1",
+        round_number: 1,
+      }),
+      teams: [makeTeam({ id: "t1", name: "Alice" })],
+      rounds: [makeRound({ id: "r1", round_number: 1, song_id: "song-1" })],
+    });
+    setSongFetch({
+      id: "song-1",
+      title: "Take On Me",
+      artist: "a-ha",
+      youtube_id: "djV11Xbc914",
+      start_time: 10,
+    });
+    const { container } = renderConsole();
+    await act(async () => {
+      await fireSubscribed();
+    });
+    await waitFor(() => expect(screen.getByText("Take On Me")).toBeInTheDocument());
+
+    // The iframe loads and the YT.Player is built; no handshake yet.
+    await act(async () => {
+      container.querySelector("iframe")?.dispatchEvent(new Event("load"));
+    });
+    await waitFor(() => expect(fake.player).not.toBeNull());
+    expect(fake.player?.pauseVideo).toBeUndefined();
+
+    await act(async () => {
+      fireGame(
+        makePayload<ActiveGame>("active_games", "UPDATE", {
+          new: makeActiveGame({
+            status: "playing",
+            current_round_id: "r1",
+            current_song_id: "song-1",
+            round_number: 1,
+            buzzed_team_id: "t1",
+          }),
+        }),
+      );
+    });
+    expect(screen.getByText(/buzzed in/i)).toBeInTheDocument();
+    expect(screen.getByText("Take On Me")).toBeInTheDocument();
+
+    // The handshake: the song the console queued is cued, paused for the buzz.
+    act(() => fake.ready());
+    expect(methods.cueVideoById).toHaveBeenCalledWith({ videoId: "djV11Xbc914", startSeconds: 10 });
+    expect(methods.loadVideoById).not.toHaveBeenCalled();
   });
 });
