@@ -79,9 +79,11 @@ jobs:
           # compares against a fixed budget. Reuses the dist/ built by the
           # preceding "Verify no service-role key leaked" step (no rebuild).
           # Measured 2026-07-11: 350037 bytes. Budget 410000 = ~17% headroom.
+          # Measured 2026-12-20 (PR #511, song-loading message): 410310 bytes;
+          # five months of features used the headroom. Budget 425000 = ~3.5%.
           # Raise BUDGET deliberately (in a PR) when an intentional feature
           # grows the bundle; an accidental jump trips this and must be explained.
-          BUDGET=410000
+          BUDGET=425000
           total=0
           for f in dist/assets/*.js; do
             size=$(gzip -c "$f" | wc -c)
