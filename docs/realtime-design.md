@@ -174,13 +174,37 @@ The order matters: subscribe first, then fetch. If we fetched first then subscri
 
 ## 7. Reconnection
 
-`supabase-js` reconnects automatically with exponential backoff (1s, 2s, 4s, ..., capped). On reconnect, it re-establishes the WebSocket and resubscribes existing channels. Missed events during disconnect are NOT replayed; Realtime is not durable.
+`supabase-js` (realtime-js over the phoenix socket) reconnects the WebSocket by itself (10 ms to 5 s steps) and rejoins errored channels (1 s, 2 s, 5 s, then every 10 s). Missed events during disconnect are NOT replayed; Realtime is not durable.
 
 The recovery strategy:
 
-1. On WebSocket reconnect, the frontend re-fetches the full game state (same query as initial fetch).
-2. The reducer overwrites local state with the fresh fetch.
+1. On every `SUBSCRIBED` (the first join and each rejoin), the frontend re-fetches the full game state (same query as initial fetch).
+2. The reducer overwrites local state with the fresh fetch, so scores, the round and the buzz lock are the database's, whatever was missed.
 3. Future events apply on top.
+4. While the channel is down, a visible client polls the same snapshot every 15 s (§6, backstop cadence).
+
+**When realtime-js does not come back by itself** (December 2026). Production telemetry for 13-19 December logged 116 channel drops in 38 games; 103 were on phones, and about half followed a spell in the background (screen lock, app switch), when the phone froze the page and its socket. realtime-js recovered most of them within a minute, but not all. Two cases in its source never come back by themselves:
+
+- Its `pagehide` handler closes the socket "cleanly" and reopens it only on a matching `pageshow`; its visibility handler skips a clean close. A page that gets `pagehide` and later runs again without that `pageshow` has no socket for good. (A reconnect timer that fires while the page is hidden also closes the socket, but that close is not clean, so the visibility handler reconnects when the page is back.)
+- It never rejoins a channel the server closed (`CLOSED`).
+
+Which of these the stuck phones hit is not proven yet; the `reason` and `socket` fields below will show it. Such a client stayed on the 15 s poll for good: one live player (Facebook in-app browser) did for 6+ minutes after 7 minutes in the background. A 2026-12-20 test on the production project (synthetic `pagehide`, then `visibilitychange` with no `pageshow`) showed the old hook never got a socket back, so every event reached the page 13-14 s late through the poll; with the check below a new socket opened 2 s after the page came back. So `useGameChannel` runs its own check:
+
+- `REALTIME_RECOVERY_GRACE_MS` (10 s) after a drop, then 15 s, 30 s, 60 s and every 120 s after that (each wait up to 20 % longer at random, so clients that dropped together do not all rebuild at the same moment), while the page is visible and the device is online: a closed socket is reopened (`supabase.realtime.connect()`); a closed channel, or one still down at the second check, is removed and built again (game channel and, if open, the `buzz:` channel). While the old channels are still leaving, nothing opens a `buzz:` channel (realtime-js would hand back the leaving one); the rebuild opens it.
+- While `navigator.onLine` is `false` a check does nothing and logs nothing; the `online` event runs it again (and the longest wait stays as a fallback).
+- When the page comes back (visible, `online`, `pageshow`) the check runs after `RESUME_RECOVERY_DELAY_MS` (2 s), so realtime-js gets the first try. A socket found closed then, with no channel error seen, counts as a drop with `sub_status=SOCKET_CLOSED`.
+- For `RESUME_WATCH_MS` (60 s) after the page comes back the backstop polls at the 15 s cadence, because a resumed socket can look open while dead until two heartbeats (~50 s) have failed.
+- An unexpected `CLOSED` is a drop (status `reconnecting`), no longer `idle`.
+
+**Drop telemetry** (Faro → Loki, `service_name="sound-clash-web"`, `kind="log"`):
+
+| Message | Level | When | Context keys (`context_*`) |
+|---|---|---|---|
+| `realtime_disconnect` | warn | first failed status of an outage (one line per outage, however many retries fail); or a `buzz:` channel failure while the game channel is up | `game_code`, `sub_status` (`CHANNEL_ERROR`, `TIMED_OUT`, `CLOSED`, `SOCKET_CLOSED`), `reason` (realtime-js's error text, e.g. `socket closed: 1006`, `heartbeat timeout`, or the server's join refusal), `channel` (`game`/`buzz`), `visibility`, `hidden_ms` (time in the background, now or just before), `online`, `socket`, `up_ms`, `drop` (count in this page) |
+| `realtime_recovery` | warn | the hook acted (not when it only waited) | `game_code`, `action` (`connect`/`rebuild`), `attempt`, `outage_ms`, `socket`, `channel_state`, `reason`, `online` |
+| `realtime_reconnected` | info | the next `SUBSCRIBED` after an outage | `game_code`, `down_ms`, `how` (`auto` = realtime-js alone, `connect`, `rebuild`), `attempts`, `failures`, `reason` (the last one) |
+
+Disconnects by reason: `sum by (context_reason) (count_over_time({service_name="sound-clash-web", kind="log"} |= "realtime_disconnect" | logfmt [7d]))`. An outage with a `realtime_disconnect` and no `realtime_reconnected` in the same session either ended with the page closed or never recovered.
 
 **Disconnect signaling**: while disconnected before the game starts, the team UI shows "RECONNECTING…". Once a game is playing, the buzz button **stays enabled** during `reconnecting` (issue #254): `buzz_in` is a PostgREST REST call, independent of the WebSocket, and an outage can hold the channel in `reconnecting` for its whole duration (the rejoin backoff plateaus at 10s with no retry cap). A press against a stale-unlocked view simply loses to the DB's authoritative check — `buzz_in` returns the true winner and the button flips to "SOMEONE ELSE BUZZED", the same correction as losing a real race. Hard-disabling the button here turned every transient blip into a dead buzzer mid-round.
 
@@ -262,7 +286,7 @@ The manager UI also disables the "Start round" button until the player reports r
 
 | Failure | Detection | Mitigation |
 |---|---|---|
-| Realtime disconnects | `channel.subscribe` callback gets `CLOSED`/`CHANNEL_ERROR` | Pre-game: show "reconnecting…". Mid-game: buzzer stays enabled (`buzz_in` is REST, DB-validated; #254). `supabase-js` auto-reconnects and the re-`SUBSCRIBED` hydrate refreshes state |
+| Realtime disconnects | `channel.subscribe` callback gets `CHANNEL_ERROR`/`TIMED_OUT`/`CLOSED`, or the socket is found closed when the page comes back | Pre-game: show "reconnecting…". Mid-game: buzzer stays enabled (`buzz_in` is REST, DB-validated; #254). Snapshot poll every 15 s meanwhile. `supabase-js` auto-reconnects; if it has not after 10 s the hook reopens the socket or rebuilds the channel (§7). The re-`SUBSCRIBED` hydrate refreshes state. Logged as `realtime_disconnect` / `realtime_recovery` / `realtime_reconnected` with the reason |
 | A single `active_games` UPDATE is dropped (socket churn, silent heartbeat death, free-tier throughput) | Not directly detectable; the socket may still report `SUBSCRIBED` (a half-open socket goes unnoticed for ~25-50s until the heartbeat timeout) | Round advances self-heal instantly: the reducer derives the `active_games` transition from the same-transaction `game_rounds` INSERT (#254). Lock-clears with no redundant event (`release_buzz_lock`, `award_attempt`'s wrong branch) are caught by the lock-aware backstop: 15s cadence while the local state holds a buzz lock, 60s otherwise; a repair whose event still hasn't arrived 3 s later logs `stale_buzz_lock_resynced` |
 | `buzz_in` RPC times out | Promise rejects after 10s timeout | Show "buzz failed, try again"; do NOT retry automatically (could double-press) |
 | `buzz_in` returns network error | Same | Same |

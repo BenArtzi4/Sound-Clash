@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { reportError } from "../lib/sentry";
 import styles from "./ErrorBoundary.module.css";
 
 type Props = { children: ReactNode };
@@ -28,9 +29,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     // React's boundary swallows the error before it reaches window.onerror, so
-    // Sentry's global handler never sees it — log explicitly for diagnosis.
-    // Best-effort; must never itself throw.
+    // Sentry's global handler never sees it: report it explicitly (Faro picks
+    // up the console line). Best-effort; neither call may throw.
     console.error("Unhandled render error:", error, info.componentStack);
+    reportError(error, { componentStack: info.componentStack ?? "" });
   }
 
   private readonly handleReload = (): void => {

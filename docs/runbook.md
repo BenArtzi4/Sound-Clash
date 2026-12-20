@@ -13,7 +13,7 @@ For *what's being built next*, see `planning/README.md`. For *quotas*, see `free
 | Database | Supabase | https://app.supabase.com → project `Sound-Clash` |
 | DNS | Cloudflare | https://dash.cloudflare.com → `soundclash.org` |
 | Source code | GitHub | https://github.com/BenArtzi4/Sound-Clash |
-| Error tracking | Sentry | https://sentry.io → project `sound-clash` |
+| Error tracking | Sentry | https://gba-2o.sentry.io → projects `sound-clash-frontend`, `sound-clash-backend` |
 | Keepalive | cron-job.org | https://console.cron-job.org |
 
 Bookmark these as a folder.

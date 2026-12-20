@@ -1,6 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const reportError = vi.hoisted(() => vi.fn());
+vi.mock("../lib/sentry", () => ({ reportError }));
+
 import { ErrorBoundary } from "./ErrorBoundary";
 
 function Boom(): ReactNode {
@@ -63,6 +67,19 @@ describe("ErrorBoundary", () => {
       expect.any(Error),
       expect.anything(),
     );
+  });
+
+  it("sends the render crash to Sentry with its component stack", () => {
+    reportError.mockClear();
+    render(
+      <ErrorBoundary>
+        <Boom />
+      </ErrorBoundary>,
+    );
+    expect(reportError).toHaveBeenCalledTimes(1);
+    const [error, extra] = reportError.mock.calls[0]!;
+    expect((error as Error).message).toBe("kaboom");
+    expect(extra).toEqual({ componentStack: expect.stringContaining("Boom") });
   });
 
   it("hard-reloads the page when the Reload CTA is clicked", () => {

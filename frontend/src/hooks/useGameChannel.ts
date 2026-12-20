@@ -11,6 +11,7 @@ import type {
 } from "../lib/types";
 import { observeServerTime, serverTimeNow } from "./useServerTime";
 import { log, recordFanout, resolveBuzzE2E, resolveScoreE2E } from "../lib/telemetry";
+import { realtimeErrorReason, trackPageLifecycle } from "../lib/realtimeHealth";
 
 export type ChannelStatus = "idle" | "connecting" | "subscribed" | "reconnecting" | "gone";
 
@@ -77,6 +78,57 @@ const LOCK_LOG_SIZE = 32;
 // dropped event, so unlike a plain discard nothing is lost. Exported for the
 // overflow test.
 export const MAX_PENDING_EVENTS = 500;
+
+// Realtime recovery (December 2026). Production telemetry for 13-19 December
+// logged 116 channel drops in 38 games, 89% of them on phones; about half came
+// right after the page had been in the background (screen lock, app switch),
+// when the phone had frozen the page and its WebSocket. realtime-js reconnects
+// most of them by itself within a minute. It does not when its pagehide handler
+// has closed the socket "cleanly" and no matching pageshow follows (its
+// visibility handler skips a clean close), or when the server closed the
+// channel: then the client stays on the 15 s poll for good, as one live player
+// did for 6+ minutes. So the hook checks for itself:
+// REALTIME_RECOVERY_GRACE_MS after a drop, and then on a backoff, it reopens a
+// closed socket, and from the REALTIME_REBUILD_AFTER_ATTEMPTS-th check (or at
+// once for a closed channel) it replaces the channel with a new one. The
+// SUBSCRIBED hydrate then restores the game as the database has it. Exported
+// for the tests.
+export const REALTIME_RECOVERY_GRACE_MS = 10_000;
+export const REALTIME_REBUILD_AFTER_ATTEMPTS = 2;
+const REALTIME_RECOVERY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000];
+
+// Each wait after the grace is made up to this much longer, at random. A
+// server-side outage drops every client at once; without the spread their
+// rebuilds would all hit Realtime at the same moment every cycle.
+export const REALTIME_RECOVERY_JITTER = 0.2;
+
+/** Wait before the next recovery check, after check number `attempt` (no jitter). */
+export function realtimeRecoveryDelay(attempt: number): number {
+  const last = REALTIME_RECOVERY_DELAYS_MS[REALTIME_RECOVERY_DELAYS_MS.length - 1]!;
+  return REALTIME_RECOVERY_DELAYS_MS[attempt - 1] ?? last;
+}
+
+function withJitter(delay: number): number {
+  return Math.round(delay * (1 + REALTIME_RECOVERY_JITTER * Math.random()));
+}
+
+// navigator.onLine is only a hint, but `false` is reliable: the device has no
+// network, so reopening or rebuilding cannot work until it is back.
+function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+// When the page comes back (visible again, back online, restored from the
+// back/forward cache) the hook checks the connection after this short wait.
+// realtime-js reconnects on its own visibility handler first, so this only
+// acts when it did not.
+export const RESUME_RECOVERY_DELAY_MS = 2_000;
+
+// For this long after the page comes back the backstop polls at the tight
+// cadence. A phone that froze the page can resume on a socket that looks open
+// but is dead; realtime-js needs up to two heartbeats (~50 s) to notice, and
+// events in that window are lost.
+export const RESUME_WATCH_MS = 60_000;
 
 // Explicit column list for the active_games hydrate — every field the reducer
 // reads, and nothing else. Deliberately NOT `select("*")`: the per-game
@@ -465,6 +517,30 @@ export function useGameChannel(gameCode: string): {
     setStatus("connecting");
     setError(null);
 
+    // Connection health (see REALTIME_RECOVERY_GRACE_MS). `outage` is set from
+    // the first failed status until the next SUBSCRIBED, so each outage logs
+    // one realtime_disconnect and one realtime_reconnected line. Each channel
+    // carries a generation: callbacks from a channel the hook has replaced
+    // (its CLOSED on removal, a late SUBSCRIBED) are ignored.
+    type Outage = {
+      since: number;
+      reason: string;
+      failures: number;
+      attempts: number;
+      how: "auto" | "connect" | "rebuild";
+    };
+    let outage: Outage | null = null;
+    let drops = 0;
+    let subscribedAt: number | null = null;
+    let channelGeneration = 0;
+    let buzzGeneration = 0;
+    let buzzDown = false;
+    let rebuilding = false;
+    let recoveryTimer: number | null = null;
+    let resumeTimer: number | null = null;
+    let buzzRebuildTimer: number | null = null;
+    const page = trackPageLifecycle();
+
     // Every buzz lock this client has been told about, in arrival order: each
     // active_games Realtime row and each hydrate snapshot. Ordered by arrival,
     // not by React commits, so a frame that landed while its render was still
@@ -565,78 +641,274 @@ export function useGameChannel(gameCode: string): {
         opts: { event: string; schema: string; table: string; filter: string },
         cb: (payload: PostgresChangePayload<unknown>) => void,
       ) => LooseChannel;
-      subscribe: (cb: (status: string) => void | Promise<void>) => LooseChannel;
+      subscribe: (cb: (status: string, err?: unknown) => void | Promise<void>) => LooseChannel;
+      // The phoenix channel state realtime-js exposes: "joined", "joining",
+      // "errored", "leaving" or "closed".
+      state?: unknown;
     };
-    const channel = (supabase.channel(`game:${gameCode}`) as unknown as LooseChannel)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "active_games", filter },
-        (payload) => {
-          const typed = payload as PostgresChangePayload<ActiveGame>;
-          observeServerTime(typed.commit_timestamp);
-          recordFanout("game", typed.commit_timestamp);
-          // Resolve the local player's open buzz span the moment we see the
-          // lock land (won if it's our team, lost_race otherwise).
-          if (typed.eventType === "DELETE") {
-            markGone();
-            return;
+    type RemovableChannel = Parameters<typeof supabase.removeChannel>[0];
+
+    // The shared socket's state ("open", "connecting", "closing", "closed").
+    // Guarded: telemetry and recovery must never throw.
+    function socketState(): string {
+      try {
+        return String(supabase.realtime.connectionState());
+      } catch {
+        return "unknown";
+      }
+    }
+    function channelState(ch: unknown): string {
+      const state = (ch as { state?: unknown } | undefined)?.state;
+      return typeof state === "string" ? state : "unknown";
+    }
+    async function removeQuietly(ch: unknown): Promise<void> {
+      try {
+        await supabase.removeChannel(ch as RemovableChannel);
+      } catch {
+        // A channel that cannot be left cleanly is dropped anyway.
+      }
+    }
+
+    function onSubscribed(): void {
+      if (outage) {
+        log("info", "realtime_reconnected", {
+          game_code: gameCode,
+          down_ms: String(Date.now() - outage.since),
+          how: outage.how,
+          attempts: String(outage.attempts),
+          failures: String(outage.failures),
+          reason: outage.reason,
+        });
+        outage = null;
+      }
+      clearRecoveryTimer();
+      realtimeDisconnected = false;
+      subscribedAt = Date.now();
+      setStatus("subscribed");
+      // Re-read the whole game: Realtime does not replay what it missed, so
+      // this snapshot is what brings back scores, the round and the buzz lock.
+      void hydrate();
+    }
+
+    // CHANNEL_ERROR / TIMED_OUT / CLOSED from realtime-js, or SOCKET_CLOSED
+    // when the hook finds the socket closed after the page comes back.
+    function onDropped(subStatus: string, err: unknown): void {
+      const reason = realtimeErrorReason(err, subStatus);
+      if (outage) {
+        outage.failures += 1;
+        outage.reason = reason;
+      } else {
+        drops += 1;
+        outage = { since: Date.now(), reason, failures: 1, attempts: 0, how: "auto" };
+        log("warn", "realtime_disconnect", {
+          game_code: gameCode,
+          sub_status: subStatus,
+          reason,
+          channel: "game",
+          ...page.snapshot(),
+          socket: socketState(),
+          up_ms: subscribedAt === null ? "never" : String(Date.now() - subscribedAt),
+          drop: String(drops),
+        });
+      }
+      subscribedAt = null;
+      realtimeDisconnected = true;
+      setStatus("reconnecting");
+      scheduleRecovery(REALTIME_RECOVERY_GRACE_MS);
+    }
+
+    function clearRecoveryTimer(): void {
+      if (recoveryTimer !== null) {
+        window.clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+      }
+    }
+    function scheduleRecovery(delay: number): void {
+      if (recoveryTimer !== null || cancelled || goneTornDown) return;
+      recoveryTimer = window.setTimeout(runRecovery, delay);
+    }
+    // One recovery check. realtime-js gets the first REALTIME_RECOVERY_GRACE_MS
+    // to rejoin by itself; after that the hook reopens a socket it left closed,
+    // and replaces a channel that is closed or still not back.
+    function runRecovery(): void {
+      recoveryTimer = null;
+      if (cancelled || goneTornDown || !outage) return;
+      // A hidden page waits: the phone freezes it anyway, and the resume
+      // handler runs this check again once the page is back.
+      if (document.hidden) return;
+      // An offline device waits too, without counting a check or logging: the
+      // `online` handler runs this check again when the network is back. The
+      // longest wait stays as a fallback in case that event never comes.
+      if (isOffline()) {
+        scheduleRecovery(withJitter(realtimeRecoveryDelay(Number.MAX_SAFE_INTEGER)));
+        return;
+      }
+      outage.attempts += 1;
+      const socket = socketState();
+      const chState = channelState(channel);
+      let action: "connect" | "rebuild" | null = null;
+      if (chState === "closed" || outage.attempts >= REALTIME_REBUILD_AFTER_ATTEMPTS) {
+        action = "rebuild";
+      } else if (socket === "closed") {
+        action = "connect";
+      }
+      if (action) {
+        outage.how = action;
+        log("warn", "realtime_recovery", {
+          game_code: gameCode,
+          action,
+          attempt: String(outage.attempts),
+          outage_ms: String(Date.now() - outage.since),
+          socket,
+          channel_state: chState,
+          reason: outage.reason,
+          online: page.snapshot().online,
+        });
+        if (action === "connect") {
+          try {
+            supabase.realtime.connect();
+          } catch {
+            // The next check rebuilds the channel instead.
           }
-          const row = typed.new as ActiveGame;
-          if (row.buzz_attempt_id !== undefined) gameColumns = attemptColumns;
-          observeLock(row, true);
-          if (row.buzzed_team_id) {
-            resolveBuzzE2E(row.buzzed_team_id, typed.commit_timestamp);
-          }
-          dispatchOrQueue({ type: "GAME_CHANGE", payload: typed });
-        },
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "game_teams", filter },
-        (payload) => {
-          const typed = payload as PostgresChangePayload<Team>;
-          observeServerTime(typed.commit_timestamp);
-          recordFanout("team", typed.commit_timestamp);
-          dispatchOrQueue({ type: "TEAM_CHANGE", payload: typed });
-        },
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "game_rounds", filter },
-        (payload) => {
-          const typed = payload as PostgresChangePayload<GameRound>;
-          observeServerTime(typed.commit_timestamp);
-          recordFanout("round", typed.commit_timestamp);
-          // Resolve any open score span for this round (click → ROUND_CHANGE).
-          if (typed.eventType !== "DELETE") {
-            const row = typed.new as GameRound;
-            if (row.id) resolveScoreE2E(row, typed.commit_timestamp);
-          }
-          dispatchOrQueue({ type: "ROUND_CHANGE", payload: typed });
-        },
-      )
-      .subscribe((subStatus) => {
-        // Ignore channel-status callbacks once we've deliberately torn down on
-        // 'gone': removeChannel() fires a CLOSED callback, and letting it run
-        // would flip status "gone" -> "idle" and replace the "game has ended"
-        // banner with a stuck "Connecting…" state.
-        if (cancelled || goneTornDown) return;
-        if (subStatus === "SUBSCRIBED") {
-          realtimeDisconnected = false;
-          setStatus("subscribed");
-          void hydrate();
-        } else if (subStatus === "CHANNEL_ERROR" || subStatus === "TIMED_OUT") {
-          log("warn", "realtime_disconnect", { game_code: gameCode, sub_status: subStatus });
-          realtimeDisconnected = true;
-          setStatus("reconnecting");
-        } else if (subStatus === "CLOSED") {
-          realtimeDisconnected = true;
-          setStatus("idle");
+        } else {
+          void rebuildChannels();
         }
-      });
+      }
+      scheduleRecovery(withJitter(realtimeRecoveryDelay(outage.attempts)));
+    }
+
+    // Replace the game channel (and the buzz channel, if there is one) with new
+    // ones. Subscribing a new channel also opens the socket if it is closed.
+    async function rebuildChannels(): Promise<void> {
+      if (rebuilding) return;
+      rebuilding = true;
+      const oldChannel = channel;
+      const oldBuzz = buzzChannel;
+      channelGeneration += 1;
+      buzzGeneration += 1;
+      buzzChannel = undefined;
+      try {
+        // Wait for the old channels to go: realtime-js hands back an existing
+        // channel with the same topic while it is still leaving.
+        await Promise.all([removeQuietly(oldChannel), oldBuzz ? removeQuietly(oldBuzz) : null]);
+      } finally {
+        rebuilding = false;
+      }
+      if (cancelled || goneTornDown) return;
+      channel = openGameChannel();
+      if (oldBuzz) subscribeToBuzzLocks();
+    }
+
+    // The page is back (visible, online, or restored from the back/forward
+    // cache). Give realtime-js a moment to reconnect by itself, then check.
+    function onResume(): void {
+      if (cancelled || goneTornDown) return;
+      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
+      resumeTimer = window.setTimeout(() => {
+        resumeTimer = null;
+        if (cancelled || goneTornDown || document.hidden) return;
+        if (outage) {
+          clearRecoveryTimer();
+          runRecovery();
+        } else if (subscribedAt !== null && socketState() === "closed") {
+          // The socket died while the page was frozen and no channel error
+          // reached the hook (realtime-js closed it "cleanly" on pagehide).
+          onDropped("SOCKET_CLOSED", new Error("socket closed while the page was away"));
+          clearRecoveryTimer();
+          runRecovery();
+        }
+      }, RESUME_RECOVERY_DELAY_MS);
+    }
+    function onOnline(): void {
+      onResume();
+    }
+    function onPageShow(): void {
+      onResume();
+    }
+    window.addEventListener("online", onOnline);
+    window.addEventListener("pageshow", onPageShow);
+
+    function openGameChannel(): LooseChannel {
+      const generation = ++channelGeneration;
+      return (supabase.channel(`game:${gameCode}`) as unknown as LooseChannel)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "active_games", filter },
+          (payload) => {
+            const typed = payload as PostgresChangePayload<ActiveGame>;
+            observeServerTime(typed.commit_timestamp);
+            recordFanout("game", typed.commit_timestamp);
+            // Resolve the local player's open buzz span the moment we see the
+            // lock land (won if it's our team, lost_race otherwise).
+            if (typed.eventType === "DELETE") {
+              markGone();
+              return;
+            }
+            const row = typed.new as ActiveGame;
+            if (row.buzz_attempt_id !== undefined) gameColumns = attemptColumns;
+            observeLock(row, true);
+            if (row.buzzed_team_id) {
+              resolveBuzzE2E(row.buzzed_team_id, typed.commit_timestamp);
+            }
+            dispatchOrQueue({ type: "GAME_CHANGE", payload: typed });
+          },
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "game_teams", filter },
+          (payload) => {
+            const typed = payload as PostgresChangePayload<Team>;
+            observeServerTime(typed.commit_timestamp);
+            recordFanout("team", typed.commit_timestamp);
+            dispatchOrQueue({ type: "TEAM_CHANGE", payload: typed });
+          },
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "game_rounds", filter },
+          (payload) => {
+            const typed = payload as PostgresChangePayload<GameRound>;
+            observeServerTime(typed.commit_timestamp);
+            recordFanout("round", typed.commit_timestamp);
+            // Resolve any open score span for this round (click → ROUND_CHANGE).
+            if (typed.eventType !== "DELETE") {
+              const row = typed.new as GameRound;
+              if (row.id) resolveScoreE2E(row, typed.commit_timestamp);
+            }
+            dispatchOrQueue({ type: "ROUND_CHANGE", payload: typed });
+          },
+        )
+        .subscribe((subStatus, err) => {
+          // Ignore channel-status callbacks once we've deliberately torn down on
+          // 'gone': removeChannel() fires a CLOSED callback, and letting it run
+          // would flip status "gone" -> "reconnecting" and replace the "game has
+          // ended" banner. The same holds for a channel the hook has replaced.
+          if (cancelled || goneTornDown || generation !== channelGeneration) return;
+          if (subStatus === "SUBSCRIBED") {
+            onSubscribed();
+          } else if (
+            subStatus === "CHANNEL_ERROR" ||
+            subStatus === "TIMED_OUT" ||
+            subStatus === "CLOSED"
+          ) {
+            // An unexpected CLOSED (the server closed the channel) is a drop
+            // too: realtime-js never rejoins a closed channel, so the hook
+            // rebuilds it.
+            onDropped(subStatus, err);
+          }
+        });
+    }
+    let channel = openGameChannel();
 
     function subscribeToBuzzLocks(): void {
-      if (buzzChannel) return;
+      // Not while rebuildChannels() waits for the old channels to leave: a
+      // hydrate that lands then would get the old, leaving `buzz:` channel
+      // back from realtime-js (same topic), and subscribe() on it does
+      // nothing, so the hook would keep a dead channel. rebuildChannels()
+      // subscribes the new one itself once the old one is gone.
+      if (buzzChannel || rebuilding) return;
+      const generation = ++buzzGeneration;
+      buzzDown = false;
       buzzChannel = supabase
         .channel(`buzz:${gameCode}`, { config: { private: true } })
         .on("broadcast", { event: "buzz_locked" }, ({ payload }) => {
@@ -645,7 +917,38 @@ export function useGameChannel(gameCode: string): {
             dispatchOrQueue({ type: "BUZZ_LOCK", lock: payload });
           }
         })
-        .subscribe();
+        .subscribe((subStatus: string, err?: unknown) => {
+          if (cancelled || goneTornDown || generation !== buzzGeneration) return;
+          if (subStatus === "SUBSCRIBED") {
+            buzzDown = false;
+            return;
+          }
+          if (subStatus !== "CHANNEL_ERROR" && subStatus !== "TIMED_OUT" && subStatus !== "CLOSED")
+            return;
+          // A socket drop errors both channels; the game channel logs it.
+          // Only a failure of this channel alone gets its own line.
+          if (!outage && !realtimeDisconnected && !buzzDown) {
+            buzzDown = true;
+            log("warn", "realtime_disconnect", {
+              game_code: gameCode,
+              sub_status: subStatus,
+              reason: realtimeErrorReason(err, subStatus),
+              channel: "buzz",
+              ...page.snapshot(),
+              socket: socketState(),
+            });
+          }
+          // realtime-js rejoins an errored channel but never a closed one.
+          // Lock frames still arrive with the game row meanwhile, only later.
+          if (subStatus === "CLOSED" && buzzRebuildTimer === null) {
+            buzzRebuildTimer = window.setTimeout(() => {
+              buzzRebuildTimer = null;
+              if (cancelled || goneTornDown || generation !== buzzGeneration) return;
+              buzzChannel = undefined;
+              subscribeToBuzzLocks();
+            }, REALTIME_RECOVERY_GRACE_MS);
+          }
+        });
     }
 
     async function readGame() {
@@ -693,9 +996,11 @@ export function useGameChannel(gameCode: string): {
       resyncId = window.setInterval(() => {
         if (cancelled) return;
         tick += 1;
+        const resumedAt = page.resumedAt();
         if (
           realtimeDisconnected ||
           gameRef.current?.buzzed_team_id != null ||
+          (resumedAt > 0 && Date.now() - resumedAt < RESUME_WATCH_MS) ||
           tick % quietEveryNthTick === 0
         ) {
           void hydrate({ resync: true });
@@ -716,10 +1021,16 @@ export function useGameChannel(gameCode: string): {
       if (goneTornDown) return;
       goneTornDown = true;
       stopResync();
+      clearRecoveryTimers();
       if (buzzChannel) void supabase.removeChannel(buzzChannel);
-      void supabase.removeChannel(
-        channel as unknown as Parameters<typeof supabase.removeChannel>[0],
-      );
+      void supabase.removeChannel(channel as unknown as RemovableChannel);
+    }
+    function clearRecoveryTimers(): void {
+      clearRecoveryTimer();
+      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
+      if (buzzRebuildTimer !== null) window.clearTimeout(buzzRebuildTimer);
+      resumeTimer = null;
+      buzzRebuildTimer = null;
     }
     function markGone(): void {
       if (cancelled || goneTornDown) return;
@@ -739,6 +1050,7 @@ export function useGameChannel(gameCode: string): {
       } else {
         void hydrate();
         startResync();
+        onResume();
       }
     }
     if (!document.hidden) startResync();
@@ -875,12 +1187,14 @@ export function useGameChannel(gameCode: string): {
       cancelled = true;
       refreshRef.current = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("pageshow", onPageShow);
+      page.dispose();
       stopResync();
+      clearRecoveryTimers();
       for (const id of confirmTimers) window.clearTimeout(id);
       if (buzzChannel && !goneTornDown) void supabase.removeChannel(buzzChannel);
-      void supabase.removeChannel(
-        channel as unknown as Parameters<typeof supabase.removeChannel>[0],
-      );
+      void supabase.removeChannel(channel as unknown as RemovableChannel);
     };
   }, [gameCode]);
 
