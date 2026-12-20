@@ -10,6 +10,7 @@ import { Skeleton } from "../components/Skeleton";
 import { Setlist } from "../components/Setlist";
 import { SoundtrackBadge } from "../components/SoundtrackBadge";
 import { TeamRescueModal } from "../components/TeamRescueModal";
+import { TvBrowserNotice } from "../components/TvBrowserNotice";
 import { YouTubePlayer } from "../components/YouTubePlayer";
 import {
   CalendarIcon,
@@ -415,6 +416,11 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
         extendPending={pendingExtendFor === game.expires_at}
         onExtend={() => void handleExtendGame()}
       />
+
+      {/* Only on a TV browser: songs start slowly there, so it suggests
+          hosting from a phone (via the backup host link) and putting the
+          Display screen on the TV. Dismissible per game. */}
+      <TvBrowserNotice page="console" gameCode={gameCode} />
 
       {/* During play, recovery follows the round controls in the phone stack.
           Laptops keep the round card beside the player (issue #370). */}

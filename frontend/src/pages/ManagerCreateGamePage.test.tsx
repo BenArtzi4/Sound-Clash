@@ -63,6 +63,7 @@ import type {
   PickableArtist,
   SetlistCheckResponse,
 } from "../lib/types";
+import { FIRE_TV_AGENT, setUserAgent } from "../test/userAgent";
 import { ManagerCreateGamePage } from "./ManagerCreateGamePage";
 
 beforeEach(() => {
@@ -135,6 +136,30 @@ describe("ManagerCreateGamePage", () => {
     expect(note.parentElement).toContainElement(
       screen.getByRole("button", { name: /create game/i }),
     );
+  });
+
+  it("shows no TV browser notice on a phone or computer", async () => {
+    vi.mocked(listGenres).mockResolvedValueOnce([]);
+    renderPage();
+    await screen.findByTestId("agree-note");
+    expect(screen.queryByTestId("tv-notice")).toBeNull();
+  });
+
+  it("shows the TV browser notice right above Cancel and Create on a TV browser", async () => {
+    const restoreAgent = setUserAgent(FIRE_TV_AGENT);
+    try {
+      vi.mocked(listGenres).mockResolvedValueOnce([]);
+      renderPage();
+      const notice = await screen.findByTestId("tv-notice");
+      expect(notice).toHaveTextContent(/host from your phone or laptop/);
+      // Not in the sticky bar (it must not cover a phone-size screen), but
+      // the element right before it, so it sits next to Create game.
+      const create = screen.getByRole("button", { name: /create game/i });
+      expect(notice).not.toContainElement(create);
+      expect(notice.nextElementSibling).toContainElement(create);
+    } finally {
+      restoreAgent();
+    }
   });
 
   it("loads genres and disables submit until at least one is selected", async () => {

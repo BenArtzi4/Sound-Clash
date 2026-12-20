@@ -39,6 +39,7 @@ import { countSongsInMix, describeMix, type MixTone } from "../lib/songPool";
 import type { Genre, PickableArtist, SongPoolCell } from "../lib/types";
 import { AgreeNote } from "../components/LegalLinks";
 import { Logo } from "../components/Logo";
+import { TvBrowserNotice } from "../components/TvBrowserNotice";
 import styles from "./ManagerCreateGamePage.module.css";
 
 // "My own list" and "Pick artists" are their own chunks, so the page's first
@@ -770,6 +771,11 @@ export function ManagerCreateGamePage() {
             genresContent
           )}
         </div>
+
+        {/* Only on a TV browser, just above Cancel and Create game: songs
+            start slowly there, so it suggests hosting from a phone or laptop.
+            Outside the bar, which is sticky on a phone-size screen. */}
+        <TvBrowserNotice page="create" />
 
         <div ref={actionsRef} className={styles.actions}>
           <Link

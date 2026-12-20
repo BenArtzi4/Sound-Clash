@@ -217,6 +217,7 @@ import {
   setSongFetch,
   setSongFetchFailures,
 } from "../test/supabaseMock";
+import { FIRE_TV_AGENT, setUserAgent } from "../test/userAgent";
 import { ManagerConsolePage } from "./ManagerConsolePage";
 
 const TOKEN = "tok-host-1";
@@ -422,6 +423,64 @@ describe("ManagerConsolePage", () => {
 
   // YouTube API Services Developer Policies III.A.2.a: the privacy policy
   // stays reachable during a game, from the End game row.
+  describe("TV browser notice", () => {
+    let restoreAgent: (() => void) | null = null;
+    afterEach(() => {
+      restoreAgent?.();
+      restoreAgent = null;
+    });
+
+    async function renderWaitingConsole() {
+      setHydrate({
+        game: makeActiveGame({ status: "waiting", round_number: 0 }),
+        teams: [],
+        rounds: [],
+      });
+      const view = renderConsole();
+      await act(async () => {
+        await fireSubscribed();
+      });
+      return view;
+    }
+
+    it("is not shown on a phone or computer", async () => {
+      await renderWaitingConsole();
+      expect(screen.getByTestId("start-round")).toBeInTheDocument();
+      expect(screen.queryByTestId("tv-notice")).toBeNull();
+      expect(telemetry.log).not.toHaveBeenCalledWith("info", "host_tv_browser", expect.anything());
+    });
+
+    it("shows on a TV browser above the backup host link, with this game's Display link", async () => {
+      restoreAgent = setUserAgent(FIRE_TV_AGENT);
+      await renderWaitingConsole();
+      const notice = screen.getByTestId("tv-notice");
+      expect(within(notice).getByRole("link", { name: "Display screen" })).toHaveAttribute(
+        "href",
+        "/display/ABCDEF",
+      );
+      expect(
+        notice.compareDocumentPosition(screen.getByTestId("host-link-toggle")) &
+          notice.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(telemetry.log).toHaveBeenCalledWith("info", "host_tv_browser", {
+        page: "console",
+        game_code: "ABCDEF",
+      });
+    });
+
+    it("stays dismissed for this game after a reload", async () => {
+      restoreAgent = setUserAgent(FIRE_TV_AGENT);
+      const { unmount } = await renderWaitingConsole();
+      fireEvent.click(screen.getByTestId("tv-notice-dismiss"));
+      expect(screen.queryByTestId("tv-notice")).toBeNull();
+      unmount();
+
+      await renderWaitingConsole();
+      expect(screen.getByTestId("start-round")).toBeInTheDocument();
+      expect(screen.queryByTestId("tv-notice")).toBeNull();
+    });
+  });
+
   it("keeps Privacy and Terms links beside End game during play", async () => {
     setHydrate({
       game: makeActiveGame({ status: "playing", round_number: 1 }),
