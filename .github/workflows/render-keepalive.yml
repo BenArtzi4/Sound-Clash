@@ -1,4 +1,4 @@
-# Render keepalive — on-demand warm button + coarse liveness monitor.
+# Render keepalive — on-demand warm button, liveness monitor, pinger repair.
 #
 # Render's free web service sleeps after 15 minutes idle; the first request
 # after that stalls 2–30s (felt as "sometimes long loading" when a host creates
@@ -16,11 +16,15 @@
 #       runner IPs (a different egress pool, so not co-blocked with cron-job.org);
 #   (b) a coarse liveness monitor — when a scheduled run does fire, a red run in
 #       the Actions tab flags an unreachable backend.
-# A genuinely reliable second leg would be a Supabase pg_cron + pg_net ping
-# (considered 2026-07-16, deferred: cron-job.org was healthy).
+#   (c) repairing the primary: cron-job.org switches the job off after many
+#       failed pings in a row (2026-06-23 and 2026-12-21), and the ping below cannot show that,
+#       because it wakes the server itself. So each run reads the job's state,
+#       turns it back on if it is off, and records it in one GitHub issue.
+# The second pinger is Supabase (pg_cron + pg_net): db/ops/render_keepalive.sql.
 #
-# It is an unauthenticated GET to a public health endpoint: no secrets, and if it
-# fails nothing happens to the live site (worst case is the status-quo cold start).
+# The ping is an unauthenticated GET. The job check needs the CRONJOB_API_KEY
+# secret; without it that step only warns. To keep the job off on purpose, disable
+# this workflow as well.
 
 name: Render keepalive
 
@@ -33,8 +37,9 @@ on:
     - cron: "*/10 * * * *"
   workflow_dispatch: {}
 
-# No repo access needed — this only makes an outbound GET and writes a summary.
-permissions: {}
+# issues: write is for the "job was off" issue. No repo contents are read.
+permissions:
+  issues: write
 
 concurrency:
   group: render-keepalive
@@ -70,3 +75,58 @@ jobs:
           echo "::error::Render /health never returned a healthy body after 5 attempts (last HTTP $code, body: ${body:-<empty>})."
           echo "- $(date -u +%FT%TZ): FAILED — last HTTP $code" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      - name: Check the cron-job.org job and turn it back on
+        if: ${{ !cancelled() }}
+        env:
+          CRONJOB_API_KEY: ${{ secrets.CRONJOB_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          # No checkout, so gh cannot infer the repo from a .git directory.
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRONJOB_API_KEY:-}" ]; then
+            echo "::warning::CRONJOB_API_KEY secret is not set, so nothing watches the cron-job.org job."
+            exit 0
+          fi
+          api="https://api.cron-job.org/jobs/7569155"
+          auth="Authorization: Bearer $CRONJOB_API_KEY"
+          enabled() {
+            curl -fsS --max-time 30 --retry 3 --retry-delay 5 --retry-all-errors -H "$auth" "$api" \
+              | jq -r '.jobDetails.enabled'
+          }
+
+          state=$(enabled)
+          if [ "$state" = "true" ]; then
+            echo "cron-job.org job is on."
+            echo "- cron-job.org job: on" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$state" != "false" ]; then
+            echo "::error::cron-job.org gave no job state (got: $state)."
+            exit 1
+          fi
+
+          curl -fsS --max-time 30 -X PATCH -H "$auth" -H "Content-Type: application/json" \
+            -d '{"job":{"enabled":true}}' "$api" > /dev/null || true
+          sleep 5
+          if [ "$(enabled)" = "true" ]; then
+            result="This run turned it back on."
+          else
+            result="This run could NOT turn it back on. Do it at https://console.cron-job.org."
+          fi
+          note="$(date -u '+%F %H:%M') UTC: the cron-job.org keepalive job (7569155) was off. $result"
+          echo "::warning::$note"
+          echo "- $note" >> "$GITHUB_STEP_SUMMARY"
+
+          gh label create keepalive --description "The Render keepalive pinger switched itself off" \
+            --color B60205 2>/dev/null || true
+          open=$(gh issue list --label keepalive --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$note"
+          else
+            gh issue create --title "Render keepalive job switched itself off (auto)" --label keepalive --body "$note
+
+          cron-job.org switches a job off after many failed pings in a row. The Supabase pinger (\`db/ops/render_keepalive.sql\`) keeps the backend awake meanwhile. See \`docs/free-tier-budget.md\` §2.7."
+          fi
+          case "$result" in *"could NOT"*) exit 1 ;; esac

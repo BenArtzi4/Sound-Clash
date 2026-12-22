@@ -105,7 +105,7 @@ Expected result: create, join and end get about 2–4× faster. This is an estim
 | Step | Result |
 | --- | --- |
 | 1 | Old service `Sound-Clash` (`srv-d7tq7vpkh4rs7386lvhg`, `sound-clash-glea.onrender.com`) was in **Oregon (US West)**. |
-| 3 | New service `sound-clash-eu` (`srv-dc1c37hksfps738g3ai0`, `sound-clash-eu.onrender.com`): Frankfurt, **Free**, Docker, branch `main`, root `backend`, `./Dockerfile`, auto-deploy on commit. |
+| 3 | New service `sound-clash-eu` (`srv-dc1c37hksfps738g3ai0`, `sound-clash-eu.onrender.com`): Frankfurt, **Free**, Docker, branch `main`, root `backend`, `./Dockerfile`, auto-deploy on commit (turned Off in December 2026: `runbook.md` §1.1). |
 | 4 | Environment variables: Render's **Create environment group** on the old service copied all 8 into the group `sound-clash-backend`, linked to the new service. No value was typed by hand. `PORT` is empty on both, as before (the Dockerfile falls back to 8000). The OTEL variables are still not set. |
 | 5 | `/health` on the new service: `"status":"ok"`, `"supabase":"ok"`. |
 | 6 | No live game. Domain removed from the old service, added to the new one (verified, certificate issued). Cloudflare `api` CNAME → `sound-clash-eu.onrender.com`, DNS only, TTL 300. The API answered again at 10:23 UTC. |

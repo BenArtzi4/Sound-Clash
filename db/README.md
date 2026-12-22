@@ -9,6 +9,7 @@ db/
 ├── README.md         (this file)
 ├── migrate.sh        (applies migrations in order; used locally and in CI)
 ├── migrations/       (numbered SQL files; see the directory for the canonical list)
+├── ops/              (run by hand on production only; never applied by migrate.sh or CI)
 └── seed/             (one-time seed data not tied to migrations)
 ```
 
