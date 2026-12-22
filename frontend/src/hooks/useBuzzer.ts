@@ -21,6 +21,7 @@ export function useBuzzer(
   gameCode: string,
   teamId: string,
   gameState: GameState | null,
+  refresh?: () => Promise<void>,
 ): {
   buzz: () => Promise<void>;
   isBuzzing: boolean;
@@ -99,6 +100,13 @@ export function useBuzzer(
       if (row?.locked_team_id != null && authorityEpoch.current === epochAtPress) {
         setProvisionalLock(row.locked_team_id);
       }
+      // No winner means the round on screen is over (migration 064): this phone
+      // missed the advance. Read the game again now instead of ignoring every
+      // press until the next poll. The press belonged to the old round, so it
+      // is not sent again. If the view already moved on, there is nothing to do.
+      if (row?.locked_team_id == null && authorityEpoch.current === epochAtPress) {
+        void refresh?.();
+      }
     } catch (e) {
       failBuzz(teamId);
       // Roll back any optimistic state so the button returns to BUZZ and the
@@ -109,7 +117,7 @@ export function useBuzzer(
       inFlightRef.current = false;
       setIsBuzzing(false);
     }
-  }, [gameCode, teamId, roundId, roundNumber, isLocked, isPlaying]);
+  }, [gameCode, teamId, roundId, roundNumber, isLocked, isPlaying, refresh]);
 
   return { buzz, isBuzzing, isLocked, lockedByMe, lockedTeamId: effectiveLock, error };
 }

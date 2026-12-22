@@ -612,6 +612,50 @@ describe("TeamGameplayPage", () => {
     expect(buzz).toHaveTextContent(/Bob got it first/i);
   });
 
+  it("moves a phone that missed Next round to the live round on its first press", async () => {
+    window.localStorage.setItem(
+      "game:ABCDEF:team",
+      JSON.stringify({ id: "team-1", name: "Alice" }),
+    );
+    const teams = [makeTeam({ id: "team-1", name: "Alice" })];
+    setHydrate({
+      game: makeActiveGame({ status: "playing", current_round_id: "round-5", round_number: 5 }),
+      teams,
+      rounds: [],
+    });
+    renderAt("/team/ABCDEF");
+    await act(async () => {
+      await fireSubscribed();
+    });
+    await waitFor(() => expect(screen.getByTestId("buzz")).toBeEnabled());
+    // The host moved to round 6, but no Realtime frame reached this phone.
+    setHydrate({
+      game: makeActiveGame({ status: "playing", current_round_id: "round-6", round_number: 6 }),
+      teams,
+      rounds: [],
+    });
+    setRpcResponse({
+      data: [{ locked: false, locked_team_id: null, locked_at: null }],
+      error: null,
+    });
+    await act(async () => {
+      screen.getByTestId("buzz").click();
+    });
+    setRpcResponse({
+      data: [{ locked: true, locked_team_id: "team-1", locked_at: "2026-05-05T12:00:00Z" }],
+      error: null,
+    });
+    await act(async () => {
+      screen.getByTestId("buzz").click();
+    });
+    expect(supabaseMock.rpc).toHaveBeenLastCalledWith("buzz_in", {
+      p_game_code: "ABCDEF",
+      p_team_id: "team-1",
+      p_round_id: "round-6",
+    });
+    await waitFor(() => expect(screen.getByTestId("buzz")).toHaveAttribute("data-tone", "winner"));
+  });
+
   it("renders the rpc-mock click without error", async () => {
     window.localStorage.setItem(
       "game:ABCDEF:team",
