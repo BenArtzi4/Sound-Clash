@@ -52,7 +52,7 @@ const SECTIONS: ReadonlyArray<{ title: string; items: ReadonlyArray<string> }> =
   {
     title: "Services that handle this data",
     items: [
-      "Supabase (the game database, in the EU), Render (the game server), Cloudflare (hosting, plus visitor totals by country and referring site), Grafana Cloud (the usage events), Sentry (error reports).",
+      "Supabase (the game database, in the EU), Render (the game server), Cloudflare (hosting, plus visitor totals by country and referring site), Grafana Cloud (the usage events), Sentry (error reports), GitHub (a weekly encrypted backup of the game summaries and the song queue, each copy kept for 90 days).",
       "YouTube, which plays the songs (see the next section).",
       "No data is sold or shared for advertising.",
     ],
@@ -117,7 +117,7 @@ export function PrivacyPage() {
             Write to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> with any question, or
             to have a game's data removed sooner.
           </p>
-          <p className={styles.updated}>Updated 30 November 2026.</p>
+          <p className={styles.updated}>Updated 22 December 2026.</p>
         </section>
 
         <div className={styles.backRow}>
