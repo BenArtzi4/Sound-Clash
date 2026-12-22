@@ -53,7 +53,7 @@ For quota analysis (capacity in games/month), see `free-tier-budget.md`. For why
 
 - Service `sound-clash-eu` in **Frankfurt (EU Central)**, next to Supabase `eu-central-1`, on the Free plan. It moved from Oregon on 2026-11-22 (`when-to-upgrade.md` §4), which made backend calls from Israel about 4–7× faster.
 - Environment variables live in the Render environment group `sound-clash-backend`, linked to the service (see `runbook.md` §3 for the full list).
-- Auto-deploy from `main` branch on push.
+- Render's Auto-Deploy is Off: the `deploy` job in `backend.yml` calls the deploy hook after the tests pass on `main`.
 - Health check path: none is set on the service (checked 2026-11-22); `/health` exists and is what the keepalive and smoke tests call.
 - Build command: autodetected from Dockerfile.
 - Start command: autodetected (`uvicorn app.main:app --host 0.0.0.0 --port $PORT`).
@@ -260,19 +260,19 @@ The hot path is browser→Supabase direct, so the signal is almost entirely
 client-side. Sampling is per-game (`SAMPLE_RATE` in `telemetry.ts`); Grafana's
 free tier has ample headroom. Credentials + rotation: `runbook.md` §3.6.
 
-## 8. Render Keepalive: cron-job.org
+## 8. Render Keepalive: cron-job.org + Supabase pg_cron
 
-**External cron pings `https://api.soundclash.org/health` every 14 minutes** to defeat Render's 15-minute idle sleep.
+**cron-job.org and Supabase `pg_cron` each ping `https://api.soundclash.org/health` every 10 minutes, 5 minutes apart**, to defeat Render's 15-minute idle sleep.
 
 ### Why this approach
 
 - Free, no signup friction.
 - Truly external (running this from GitHub Actions schedules would burn minutes and is the wrong tool).
-- 14-minute interval keeps Render warm; 15-minute interval risks a sleep window.
+- Two networks: Render's edge refused cron-job.org for hours on 2026-12-21, and one pinger is enough to keep the service awake.
 
 ### Failure mode
 
-If cron-job.org breaks, Render sleeps. The first game creation after sleep stalls 30s. Annoying but recoverable. Monitored: see `runbook.md` §4.2.
+If both break, Render sleeps and the first request waits about 20 s. `render-keepalive.yml` turns the cron-job.org job back on when it switches itself off (`free-tier-budget.md` §2.7).
 
 ### Alternative considered
 

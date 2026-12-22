@@ -14,7 +14,7 @@ For *what's being built next*, see `planning/README.md`. For *quotas*, see `free
 | DNS | Cloudflare | https://dash.cloudflare.com → `soundclash.org` |
 | Source code | GitHub | https://github.com/BenArtzi4/Sound-Clash |
 | Error tracking | Sentry | https://gba-2o.sentry.io → projects `sound-clash-frontend`, `sound-clash-backend` |
-| Keepalive | cron-job.org | https://console.cron-job.org |
+| Keepalive | cron-job.org + Supabase `pg_cron` | https://console.cron-job.org, `db/ops/render_keepalive.sql` |
 
 Bookmark these as a folder.
 
@@ -34,6 +34,8 @@ Render builds Docker image, deploys, health-checks
    ↓
 New version live at api.soundclash.org
 ```
+
+**Render's own Auto-Deploy must stay Off** (service `sound-clash-eu` → Settings → Build & Deploy). With "On Commit", Render deploys every push at once, before the tests on `main` have finished, and the hook then deploys the same commit again.
 
 Manually trigger from Render dashboard if needed: Service → "Manual Deploy" → "Deploy latest commit."
 
@@ -60,22 +62,22 @@ running session can't pick up without a refresh.)
 
 ### 1.3 Database migrations
 
-Migrations are NOT auto-applied. They run on manual dispatch:
+Migrations are NOT auto-applied. Apply only the new file, from a checkout linked to the production project (`supabase link`), with an absolute path:
 
 ```
-GitHub Actions → "db-migrate" workflow → Run workflow → choose env (preview / prod) → Run
+supabase db query --linked -f "C:/abs/path/db/migrations/<NNN>_<name>.sql"
 ```
 
-The workflow runs `db/migrate.sh` against the chosen Supabase project URL. Migrations are idempotent; running twice is safe.
+The `db-migrate` workflow replays every migration instead. The end state is the same, but older versions of functions and grants are live while it runs, so do not use it on production during normal work.
 
 **Connection-string gotcha**: the `SUPABASE_DATABASE_URL` secret for each environment must use Supabase's **Session pooler** URL, not the **Direct connection** URL. GitHub Actions runners have no IPv6 connectivity, and direct connections to `db.<ref>.supabase.co:5432` are IPv6-only on the free tier. The pooler URL looks like `postgresql://postgres.<ref>:[password]@aws-0-<region>.pooler.supabase.com:5432/postgres` and is IPv4-reachable. Find it in: Supabase project → Project Settings → Database → Connection string → choose **Session pooler**.
 
 **Order of operations for a deploy that includes a migration**:
-1. Open PR with backend code + new migration file.
-2. Merge PR (do NOT deploy backend yet; Render is paused or manual).
-3. Run `db-migrate` workflow against prod.
-4. Verify migration succeeded (check `cron.job_run_details` if it touched cron).
-5. Trigger Render deploy.
+1. Open a PR with the backend code and the new migration file, and wait for green CI.
+2. Apply the migration to production **before** merging. It must work with the code that is live now (add first, remove later).
+3. Verify it (check `cron.job_run_details` if it touched cron), then run `bash ./tests/smoke/post_deploy.sh https://api.soundclash.org`.
+4. Merge. The tests run on `main`, and the deploy hook fires when they pass.
+5. A migration that removes something the old code uses goes last, after the new code is live.
 
 This avoids the race where new backend code expects schema that isn't there yet.
 
@@ -183,7 +185,7 @@ Symptoms: manager presses "Create game", waits 30+ seconds, then it works.
 
 Cause: Render free tier sleeping after 15min idle. First request wakes it.
 
-Mitigation already in place: cron-job.org pings `/health` every 14 min.
+Mitigation already in place: cron-job.org and Supabase each ping `/health` every 10 min (`free-tier-budget.md` §2.7).
 
 If this is happening, check:
 1. cron-job.org dashboard → is the keepalive job running? Last execution time?

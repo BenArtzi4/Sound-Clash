@@ -58,7 +58,7 @@ These numbers are pessimistic; real-world will be lower. Round up for safety.
 | Idle sleep | 15 min idle → sleep | Acceptable: FastAPI is off the buzzer hot path |
 | Cold start | ~30 s wake | Felt only on game creation after long idle |
 
-**Binding constraint**: cold-start UX. The first game-creation request after a >15min idle period stalls ~30s. Mitigation: the external cron-job.org job pings `/health` every 10 minutes (the one reliable keepalive), backed by an in-repo `.github/workflows/render-keepalive.yml` GitHub Action used as an on-demand "warm it now" button plus a coarse monitor (GitHub drops most of its scheduled ticks, so it is not a reliable second leg). See §2.7 for the full setup and the 2026-06/07 outage that motivated it.
+**Binding constraint**: cold-start UX. The first game-creation request after a >15min idle period stalls ~30s. Mitigation: two independent pingers call `/health`, cron-job.org and Supabase `pg_cron`, and `.github/workflows/render-keepalive.yml` turns the cron-job.org job back on if it switches itself off. See §2.7.
 
 ### 2.3 Cloudflare Pages
 
@@ -111,7 +111,7 @@ Free, no quotas relevant to this project.
 | Replays | 50 / mo | Use sparingly for debugging |
 | Team members | 1 | Solo maintainer |
 
-### 2.7 Render keepalive (one reliable cron + an on-demand/monitor backstop + a UI fallback)
+### 2.7 Render keepalive (two pingers + a check that repairs the first + a UI fallback)
 
 | Resource | Limit | Notes |
 |---|---|---|
@@ -120,36 +120,28 @@ Free, no quotas relevant to this project.
 | GitHub Actions — minutes | unlimited (public repo) | `render-keepalive.yml`, `*/10 * * * *` (nominal) + manual dispatch |
 
 The Render dyno sleeps after 15 min idle, so it stays warm as long as a ping
-lands inside each 15-min window. The keepalive has three layers, but only **one**
-is a reliable every-10-minutes ping:
+lands inside each 15-min window. Two independent pingers do that, and either one
+is enough:
 
-1. **cron-job.org (the reliable primary)** — an external 24/7 cron that hits
-   `GET /health` every 10 minutes, on time. This is the leg that actually keeps
-   Render warm. Its one weakness is that it is an *unmonitored* single point of
-   failure: it silently auto-disabled after repeated failures on **2026-06-23**
-   and stayed dead for **23 days** (nobody noticed until 2026-07-16), which was the
-   root cause of the "sometimes long loading" reports over that period. Re-enabled
-   2026-07-16; verified healthy since (exact 10-min cadence). Its requests are also
-   *intermittently* served **HTTP 503 by Render's own Cloudflare edge** (Render
-   fronts every service with Cloudflare; our DNS was at Namecheap then, and since
-   2026-09-25 it is at Cloudflare, but the `api` record stays DNS-only, so there is
-   still no user-side Cloudflare rule that could allowlist it) — the block is per-egress-IP and
-   comes and goes, but has not produced two consecutive failed ticks in the
-   observed window (a cold-start window needs ~15 min with zero good pings).
-2. **GitHub Actions `render-keepalive.yml` (on-demand button + coarse monitor,
-   NOT a reliable keepalive)** — added 2026-07-16. Its *nominal* schedule is
-   `*/10`, but **GitHub silently drops the vast majority of scheduled triggers**
-   on this repo: measured against the `*/15` `stale-buzz-lock-scan.yml`, real
-   scheduled runs land with **49–204-minute gaps** (avg ~90 min), far longer than
-   Render's 15-min sleep. So it cannot keep the dyno warm on its own. What it *is*
-   good for: (a) a reliable **`workflow_dispatch`** "warm it now" button (verified
-   HTTP 200 from GitHub's runner IPs — a different egress pool, so not co-blocked
-   with cron-job.org), and (b) a **coarse liveness monitor** — when a scheduled run
-   *does* fire, a red run in the Actions tab flags an unreachable backend. It is
-   kept as a cheap, harmless safety net, not as a second reliable leg. (A genuinely
-   reliable second leg would be a Supabase `pg_cron` + `pg_net` ping — considered
-   2026-07-16 and deferred; cron-job.org was healthy, so the extra prod change
-   wasn't taken.)
+1. **cron-job.org** (jobId 7569155) hits `GET /health` every 10 minutes, on the 0s.
+   Render's own edge sometimes refuses its requests (HTTP 403 / 503 or "Bad
+   Gateway"; they never reach the app log), and cron-job.org **switches the job off
+   after many failures in a row**. That happened on **2026-06-23** (unnoticed for 23
+   days) and on **2026-12-21** (after 26 failures; 18 cold starts that day, and three
+   visitors waited 17-18 s). It e-mails when it switches the job off.
+2. **Supabase `pg_cron` + `pg_net`**, job `render-keepalive`, on the 5s of every 10
+   minutes, from another network. It lives in `db/ops/render_keepalive.sql`, not in a
+   migration, so CI and local stacks never ping production. After a database restore,
+   run that file again. Its last answers:
+   `SELECT status_code, error_msg, created FROM net._http_response ORDER BY created DESC LIMIT 5;`
+
+**GitHub Actions `render-keepalive.yml` watches the first pinger.** GitHub drops most
+of its `*/10` schedule (runs land hours apart), so it is not a keepalive. Each run
+pings `/health`, then reads the cron-job.org job: if it is off, the run turns it back
+on and records it in one issue with the label `keepalive`. A green ping step says
+nothing about the job, because that ping wakes the server itself. The check needs the
+repo secret `CRONJOB_API_KEY`. The manual `workflow_dispatch` is the "warm it now"
+button.
 
 On top of those, the frontend `useKeepBackendWarm` hook (manager console only,
 while a game is `waiting`/`playing`) is a deliberate **visibility-aware fallback**
@@ -160,13 +152,11 @@ the two cases a cron cannot: a host who deep-links straight into
 asleep and returns to a possibly-cold dyno right at Bonus/End. `/health` is
 unlimited + unauthenticated (§6), so the handful of extra GETs per game is free.
 
-**If "sometimes slow" ever returns, check the reliable leg first:** (a) cron-job.org —
+**If "sometimes slow" ever returns:** (a) cron-job.org:
 `curl -H "Authorization: Bearer $CRONJOB_API_KEY" https://api.cron-job.org/jobs`
-for `enabled`/`lastStatus` (1=OK, 4=HTTP error) on jobId 7569155, and
-`/jobs/7569155/history` for the recent run tally (this is the June-2026 failure mode:
-the job silently auto-disabled). (b) Only then the Actions tab — but remember its
-scheduled runs are sparse (hours apart), so treat a *manual* `workflow_dispatch` run
-as the definitive "is the backend reachable right now" probe, not the schedule.
+for `enabled`/`lastStatus` (1=OK, 4=HTTP error), and `/jobs/7569155/history` for the
+recent runs. (b) Supabase: the `net._http_response` query above. (c) A manual
+`workflow_dispatch` run answers "is the backend reachable right now".
 
 ### 2.8 Domain (paid; not free)
 
