@@ -130,6 +130,9 @@ def extract(vid: str, html: str) -> dict:
         "category": mf.get("category"),
         "il": (None if mf.get("availableCountries") is None else "IL" in mf.get("availableCountries")),
         "n_countries": len(mf.get("availableCountries") or []),
+        # The whole list (ISO codes), for audit/countries.py: a video missing a
+        # country raises error 150 on every host there.
+        "countries": mf.get("availableCountries"),
         "ownerProfileUrl": mf.get("ownerProfileUrl"),
         "badges": badges,
         "subs": subs,

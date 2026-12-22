@@ -3222,6 +3222,41 @@ describe("ManagerConsolePage", () => {
     expect(await screen.findByText(/video unavailable/i)).toBeInTheDocument();
   });
 
+  // YouTube raises 100, 101 or 150 for a video this host's player may not
+  // play (150 also for a video missing from the host's country). A retry
+  // cannot fix that, so the toast sends the host to Next round only.
+  it.each([100, 101, 150])(
+    "tells the host to pick another song when YouTube refuses the video (%i)",
+    async (code) => {
+      await setupPlayingRound();
+
+      act(() => {
+        onErrorHandlers[0]?.(code, "vid1aaaaaaa");
+      });
+
+      expect(
+        await screen.findByText("Video unavailable here — pick a different song with Next round."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/retry playback/i)).toBeNull();
+      // The round is the host's to move: the console does not advance it.
+      expect(selectNextSongDirect).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([2, 5, 151])("still offers a retry for an error a retry may fix (%i)", async (code) => {
+    await setupPlayingRound();
+
+    act(() => {
+      onErrorHandlers[0]?.(code, "vid1aaaaaaa");
+    });
+
+    expect(
+      await screen.findByText(
+        "Video unavailable — retry playback or pick a different song with Next round.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("ends the playback stage on an in-tap error before the song card updates", async () => {
     await peekSong2();
     vi.mocked(selectNextSongDirect).mockReturnValueOnce(new Promise<SelectSongResponse>(() => {}));
