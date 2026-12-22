@@ -288,7 +288,7 @@ Triage:
 
 | Data | Backup mechanism | Retention |
 |---|---|---|
-| Song catalog (`songs`, `genres`, `song_genres`) and catalog support (`artist_aliases`, `song_demand`, `artist_whole_names`) | (1) weekly deterministic CSV dump, encrypted with `CATALOG_BACKUP_PASSPHRASE` and stored as a workflow artifact by `.github/workflows/catalog-backup.yml`; (2) Supabase daily backup (free tier) | (1) 90 days (about 13 weekly copies); (2) 1 day |
+| Every durable table: the song catalog (`songs`, `genres`, `song_genres`), catalog support (`artist_aliases`, `song_demand`, `artist_whole_names`, `rejected_songs`) and the game archive (`game_history`, `game_history_teams`, `game_history_songs`) | (1) weekly deterministic CSV dump, encrypted with `CATALOG_BACKUP_PASSPHRASE` and stored as a workflow artifact by `.github/workflows/catalog-backup.yml`; (2) Supabase daily backup (free tier) | (1) 90 days (about 13 weekly copies); (2) 1 day |
 | Active game data | Not backed up (ephemeral) | n/a |
 | Source code | GitHub | indefinite |
 | Configuration (env vars, secrets) | Manually documented in 1Password / Bitwarden / wherever | indefinite |
@@ -304,7 +304,7 @@ Triage:
 | Supabase project deleted | Re-create. Apply all migrations from `db/migrations/`, decrypt the newest catalog backup (below), then `db/backups/restore.sql` to reload the catalog. ~1 hour. |
 | Domain expires | Re-register; update DNS. |
 
-Rebuild the application from source and recover the private catalog from an encrypted backup. `artist_aliases` supports the custom-setlist matcher, and `artist_whole_names` preserves curated band credits in Pick artists. `.github/workflows/catalog-backup.yml` dumps the six tables weekly, encrypts the CSVs with GPG and AES-256, and stores the encrypted archive as a workflow artifact for 90 days. The maintainer keeps `CATALOG_BACKUP_PASSPHRASE` in the prod environment secrets and outside GitHub. Keep decrypted CSVs local to `db/backups/`, where Git ignores them. The workflow summary shows row counts and checksums for the original five tables. The whole-name CSV and its checksum stay private.
+Rebuild the application from source and recover the private catalog from an encrypted backup. `artist_aliases` supports the custom-setlist matcher, and `artist_whole_names` preserves curated band credits in Pick artists. `.github/workflows/catalog-backup.yml` dumps the ten tables weekly from one database snapshot, encrypts the CSVs with GPG and AES-256, and stores the encrypted archive as a workflow artifact for 90 days. The maintainer keeps `CATALOG_BACKUP_PASSPHRASE` in the prod environment secrets and outside GitHub. Keep decrypted CSVs local to `db/backups/`, where Git ignores them. The workflow summary shows row counts and checksums for the original five tables. The other five stay private. A new durable table must be added to the workflow and to `restore.sql`; `tests/db/test_catalog_restore.py` fails until it is.
 
 **Restore the catalog** from the repo root after applying the migrations to the intended target. Use a confirmed disposable database for restore drills. Start with an empty set of CSVs in `db/backups/` so the restore reads files from a single archive. Git Bash includes `gpg`.
 
@@ -321,7 +321,8 @@ After extraction succeeds, use the options for the CSVs in that archive.
 |---|---|
 | `genres.csv`, `songs.csv`, `song_genres.csv` only | `-v skip_setlist_tables=1` |
 | Catalog CSVs plus `artist_aliases.csv` and `song_demand.csv` | `-v skip_artist_whole_names=1` |
-| All six CSVs, including `artist_whole_names.csv` | None |
+| Six CSVs, including `artist_whole_names.csv` (archives before 2026-12-22) | `-v skip_history_tables=1` |
+| All ten CSVs, including `rejected_songs.csv` and the three `game_history*.csv` | None |
 
 ```bash
 psql "$SUPABASE_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/backups/restore.sql

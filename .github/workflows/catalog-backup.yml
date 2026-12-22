@@ -1,10 +1,12 @@
 name: Catalog Backup
 
-# Disaster-recovery safety net for the durable song catalog (genres, songs,
-# song_genres), setlist support (artist_aliases, song_demand), and curated
-# artist_whole_names -- see docs/runbook.md §6.
+# Disaster-recovery safety net for every durable table: the song catalog
+# (genres, songs, song_genres), setlist support (artist_aliases, song_demand),
+# curated artist_whole_names and rejected_songs, and the game archive
+# (game_history and its two child tables) -- see docs/runbook.md §6.
+# tests/db/test_catalog_restore.py fails when a durable table is missing here.
 #
-# Weekly (Mon 04:17 UTC) and on manual dispatch, this dumps those six
+# Weekly (Mon 04:17 UTC) and on manual dispatch, this dumps those ten
 # tables from PROD to deterministic CSVs, encrypts them with a passphrase
 # (AES-256, gpg symmetric) and keeps the result as a workflow artifact for 90
 # days. Nothing is committed to the repo: the repo is public and the curated
@@ -49,17 +51,30 @@ jobs:
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/catalog"
-          dump() {
-            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-              -c "\copy ($1) TO STDOUT WITH (FORMAT csv, HEADER true)" > "$RUNNER_TEMP/catalog/$2.csv"
-          }
-          dump "SELECT * FROM genres ORDER BY id"                     genres
-          dump "SELECT * FROM songs ORDER BY id"                      songs
-          dump "SELECT * FROM song_genres ORDER BY song_id, genre_id" song_genres
-          dump "SELECT * FROM artist_aliases ORDER BY alias"          artist_aliases
-          dump "SELECT * FROM song_demand ORDER BY line_key"          song_demand
-          dump "SELECT * FROM artist_whole_names ORDER BY name"      artist_whole_names
           cd "$RUNNER_TEMP/catalog"
+          # One read-only snapshot for all tables. Otherwise a game archived
+          # between two dumps leaves history rows without their game, and the
+          # foreign key then stops the whole restore. psql -q keeps the row
+          # counts of the private tables out of this public log.
+          {
+            echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;"
+            while read -r table order; do
+              echo "\\copy (SELECT * FROM $table ORDER BY $order) TO '$table.csv' WITH (FORMAT csv, HEADER true)"
+            done <<'TABLES'
+          genres id
+          songs id
+          song_genres song_id, genre_id
+          artist_aliases alias
+          song_demand line_key
+          artist_whole_names name
+          rejected_songs artist, title
+          game_history id
+          game_history_teams id
+          game_history_songs id
+          TABLES
+            echo "COMMIT;"
+          } > ../dump.sql
+          psql "$DATABASE_URL" -Xq -v ON_ERROR_STOP=1 -f ../dump.sql
           g=$(( $(wc -l < genres.csv) - 1 ))
           s=$(( $(wc -l < songs.csv) - 1 ))
           sg=$(( $(wc -l < song_genres.csv) - 1 ))
@@ -77,7 +92,7 @@ jobs:
             echo ""
             echo "| table | rows | sha256 |"
             echo "|---|---|---|"
-            # Keep the curated whole-name CSV and its checksum private.
+            # The other tables stay private: neither counts nor checksums here.
             for t in genres songs song_genres artist_aliases song_demand; do
               echo "| $t | $(( $(wc -l < $t.csv) - 1 )) | \`$(sha256sum $t.csv | cut -c1-16)\` |"
             done
@@ -93,7 +108,8 @@ jobs:
           fi
           cd "$RUNNER_TEMP"
           tar -C catalog -czf catalog.tar.gz \
-            genres.csv songs.csv song_genres.csv artist_aliases.csv song_demand.csv artist_whole_names.csv
+            genres.csv songs.csv song_genres.csv artist_aliases.csv song_demand.csv artist_whole_names.csv \
+            rejected_songs.csv game_history.csv game_history_teams.csv game_history_songs.csv
           out="catalog-$(date -u +%F).tar.gz.gpg"
           printf '%s' "$PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
             --symmetric --cipher-algo AES256 -o "$out" catalog.tar.gz
