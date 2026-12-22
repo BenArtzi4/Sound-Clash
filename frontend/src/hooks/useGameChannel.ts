@@ -51,7 +51,8 @@ export const RESYNC_INTERVAL_MS = 60_000;
 // backstop tightens to this cadence (#254). A stale lock is the one desync that silently kills gameplay:
 // the buzz button is dead and buzz_in's own guard refuses to fire, so nothing
 // the player does can self-correct it (a stale UNLOCKED view heals on the next
-// press — buzz_in returns the true winner). Two lock-clearing writes carry no
+// press — buzz_in returns the true winner, or no winner for a round that is
+// over, and useBuzzer then calls refresh). Two lock-clearing writes carry no
 // redundant Realtime signal at all (release_buzz_lock, award_attempt's wrong
 // branch), and realtime-js can sit on a half-open socket for ~25-50s before
 // its heartbeat notices (status stays "subscribed", events silently lost) —
@@ -1253,14 +1254,16 @@ export function useGameChannel(gameCode: string): {
     sendSongSignalRef.current?.(event, roundNumber);
   }, []);
 
+  const refresh = useCallback(async () => {
+    await refreshRef.current?.();
+  }, []);
+
   return {
     state,
     status,
     error,
     finalBoard,
-    refresh: async () => {
-      await refreshRef.current?.();
-    },
+    refresh,
     songSignal,
     sendSongSignal,
   };

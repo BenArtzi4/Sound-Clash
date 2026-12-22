@@ -66,8 +66,8 @@ export function TeamGameplayPage() {
     }
   }, [stored, gameCode, navigate]);
 
-  const { state, status, finalBoard, songSignal } = useGameChannel(gameCode);
-  const buzzer = useBuzzer(gameCode, stored?.id ?? "", state);
+  const { state, status, finalBoard, songSignal, refresh } = useGameChannel(gameCode);
+  const buzzer = useBuzzer(gameCode, stored?.id ?? "", state, refresh);
   // "Song loading…" between the host's song_loading and song_playing for this
   // round (lib/songLoading.ts). A message only: the BUZZ button never waits
   // for it. Any lock this phone sees, its own buzz included, hides it.
@@ -210,7 +210,8 @@ export function TeamGameplayPage() {
   // here turned every transient blip into a dead BUZZ button mid-round. Worst
   // case the local view is stale-unlocked and the press loses: buzz_in returns
   // the true winner and the button flips to "SOMEONE ELSE BUZZED" — the same
-  // correction as losing a real race.
+  // correction as losing a real race. If the round itself is over, buzz_in
+  // names no winner and useBuzzer refreshes the view at once.
   const buzzDisabled =
     !state ||
     (status !== "subscribed" && status !== "reconnecting") ||

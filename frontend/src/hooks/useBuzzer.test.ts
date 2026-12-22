@@ -226,6 +226,67 @@ describe("useBuzzer", () => {
     expect(supabaseMock.rpc).not.toHaveBeenCalled();
   });
 
+  it("asks for a refresh when buzz_in names no winner, since the displayed round is over", async () => {
+    // Migration 064: a press for a round that has ended returns no winner.
+    setRpcResponse({
+      data: [{ locked: false, locked_team_id: null, locked_at: null }],
+      error: null,
+    });
+    const refresh = vi.fn(() => Promise.resolve());
+    const state = buildState({ roundNumber: 5 });
+    const { result } = renderHook(() => useBuzzer("ABCDEF", "team-1", state, refresh));
+    await act(async () => {
+      await result.current.buzz();
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // The press belonged to the old round, so it is not sent again.
+    expect(supabaseMock.rpc).toHaveBeenCalledTimes(1);
+    expect(result.current.isLocked).toBe(false);
+    expect(result.current.isBuzzing).toBe(false);
+    expect(result.current.error).toBeNull();
+  });
+
+  it.each([
+    ["won", "team-1"],
+    ["lost", "team-2"],
+  ])("does not refresh when buzz_in names the winner (%s)", async (_outcome, winner) => {
+    setRpcResponse({
+      data: [{ locked: winner === "team-1", locked_team_id: winner, locked_at: "2026-12-22" }],
+      error: null,
+    });
+    const refresh = vi.fn(() => Promise.resolve());
+    const state = buildState();
+    const { result } = renderHook(() => useBuzzer("ABCDEF", "team-1", state, refresh));
+    await act(async () => {
+      await result.current.buzz();
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("does not refresh when the new round arrived while the press was in flight", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    supabaseMock.rpc.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }) as never,
+    );
+    const refresh = vi.fn(() => Promise.resolve());
+    const { result, rerender } = renderHook(
+      ({ state }: { state: GameState }) => useBuzzer("ABCDEF", "team-1", state, refresh),
+      { initialProps: { state: buildState({ roundNumber: 5 }) } },
+    );
+    let press: Promise<void> = Promise.resolve();
+    act(() => {
+      press = result.current.buzz();
+    });
+    rerender({ state: buildState({ roundNumber: 6 }) });
+    await act(async () => {
+      answer({ data: [{ locked: false, locked_team_id: null, locked_at: null }], error: null });
+      await press;
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("blocks double-press while a buzz is in flight", async () => {
     let resolveRpc: (v: { data: unknown; error: null }) => void = () => {};
     supabaseMock.rpc.mockImplementationOnce(
