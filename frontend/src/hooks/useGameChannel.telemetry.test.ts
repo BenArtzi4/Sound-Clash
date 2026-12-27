@@ -16,6 +16,7 @@ vi.mock("../lib/telemetry", () => telemetry);
 
 import { LOCKED_RESYNC_INTERVAL_MS, STALE_LOCK_CONFIRM_MS, useGameChannel } from "./useGameChannel";
 import {
+  fireBroadcast,
   fireGame,
   fireRound,
   fireStatus,
@@ -244,6 +245,92 @@ describe("useGameChannel telemetry wiring", () => {
             TS,
           ),
         );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STALE_LOCK_CONFIRM_MS);
+      });
+      expect(staleLockWarnings()).toHaveLength(1);
+    });
+
+    // What the line must say so it can be read in Grafana: was the channel up
+    // (a silent loss) or already known to be down (expected during an outage),
+    // how long this page had heard nothing from Realtime, and whether the page
+    // was on screen.
+    it("says the channel was up, how long it was silent, and that the page was visible", async () => {
+      setHydrate({ game: locked, teams: [], rounds: [makeRound({ id: "r3", round_number: 3 })] });
+      renderHook(() => useGameChannel("ABCDEF"));
+      await act(async () => {
+        await fireSubscribed();
+      });
+      // The last frame this page hears, 4 s after it joined.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_000);
+      });
+      act(() => {
+        fireTeam(makePayload("game_teams", "UPDATE", { new: makeTeam({ id: "t9" }) }, TS));
+      });
+      setHydrate({ game: cleared, teams: [], rounds: [] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LOCKED_RESYNC_INTERVAL_MS - 4_000 + 100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STALE_LOCK_CONFIRM_MS);
+      });
+      const [, , context] = staleLockWarnings()[0]!;
+      expect(context).toEqual(
+        expect.objectContaining({ realtime: "up", visibility: "visible", hidden_ms: "0" }),
+      );
+      const silentMs = Number((context as { silent_ms: string }).silent_ms);
+      // Heard nothing for the 11 s to the poll plus the 3 s wait.
+      expect(silentMs).toBeGreaterThanOrEqual(LOCKED_RESYNC_INTERVAL_MS - 4_000);
+      expect(silentMs).toBeLessThan(LOCKED_RESYNC_INTERVAL_MS + STALE_LOCK_CONFIRM_MS);
+    });
+
+    it("says the channel was down when the repair came during a known outage", async () => {
+      setHydrate({ game: locked, teams: [], rounds: [makeRound({ id: "r3", round_number: 3 })] });
+      renderHook(() => useGameChannel("ABCDEF"));
+      await act(async () => {
+        await fireSubscribed();
+      });
+      await act(async () => {
+        await fireStatus("CHANNEL_ERROR", new Error("socket closed: 1006"));
+      });
+      setHydrate({ game: cleared, teams: [], rounds: [] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LOCKED_RESYNC_INTERVAL_MS + 100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STALE_LOCK_CONFIRM_MS);
+      });
+      expect(staleLockWarnings()).toHaveLength(1);
+      expect(staleLockWarnings()[0]![2]).toEqual(expect.objectContaining({ realtime: "down" }));
+    });
+
+    // The private buzz: channel can deliver a lock before (or without) its
+    // table frame. That lock is still something this page was told, so a clear
+    // that never arrives afterwards is a loss. Before, such a lock was not
+    // counted as a sighting, the older "no lock" frame of the same round passed
+    // for the clear, and the loss was not logged.
+    it("still warns when the lock was learned from the buzz broadcast only", async () => {
+      const open = { ...cleared, buzz_revision: 4 };
+      const lockedByBroadcast = { ...locked, buzz_revision: 5 };
+      setHydrate({ game: open, teams: [], rounds: [makeRound({ id: "r3", round_number: 3 })] });
+      const { result } = renderHook(() => useGameChannel("ABCDEF"));
+      await act(async () => {
+        await fireSubscribed();
+      });
+      // The round's own "no lock" table frame, then the lock by broadcast.
+      act(() => {
+        fireGame(makePayload("active_games", "UPDATE", { new: open }, TS));
+      });
+      act(() => {
+        fireBroadcast("buzz_locked", lockedByBroadcast);
+      });
+      expect(result.current.state?.game.buzzed_team_id).toBe("team-2");
+      // The database clears it (revision 6); no frame reaches this page.
+      setHydrate({ game: { ...open, buzz_revision: 6 }, teams: [], rounds: [] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(LOCKED_RESYNC_INTERVAL_MS + 100);
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(STALE_LOCK_CONFIRM_MS);

@@ -54,9 +54,10 @@ export const RESYNC_INTERVAL_MS = 60_000;
 // press — buzz_in returns the true winner, or no winner for a round that is
 // over, and useBuzzer then calls refresh). Two lock-clearing writes carry no
 // redundant Realtime signal at all (release_buzz_lock, award_attempt's wrong
-// branch), and realtime-js can sit on a half-open socket for ~25-50s before
-// its heartbeat notices (status stays "subscribed", events silently lost) —
-// so time is the only recovery for them. Locked windows are a fraction of a
+// branch), and realtime-js can sit on a half-open socket for 10-20 s before
+// its heartbeat notices (status stays "subscribed", events silently lost; it
+// was 25-50 s until lib/supabase.ts shortened the heartbeat) — so time is the
+// only recovery for them. Locked windows are a fraction of a
 // game and HYDRATE no-ops when nothing changed, so the extra cost is ~3 REST
 // queries per 15s per visible client in either case. Must divide
 // RESYNC_INTERVAL_MS evenly (the quiet cadence is every Nth tick).
@@ -133,9 +134,29 @@ export const RESUME_RECOVERY_DELAY_MS = 2_000;
 
 // For this long after the page comes back the backstop polls at the tight
 // cadence. A phone that froze the page can resume on a socket that looks open
-// but is dead; realtime-js needs up to two heartbeats (~50 s) to notice, and
-// events in that window are lost.
+// but is dead; realtime-js needs up to two heartbeats (20 s, see
+// REALTIME_HEARTBEAT_MS) to notice, and events in that window are lost.
 export const RESUME_WATCH_MS = 60_000;
+
+// A socket that looks open but is dead (December 2026). In the week to the
+// 27th, 9 of 13 `stale_buzz_lock_resynced` warnings came from a socket that
+// had stopped delivering while the status still said "subscribed": no close,
+// no error, REST still fine. realtime-js notices only at an unanswered
+// heartbeat (10-20 s since lib/supabase.ts shortened it; 25-50 s before), and
+// until then only the backstop poll moves the screen: every 15 s with a lock
+// held, every 60 s without one. One host could not see a real buzz for 20 s.
+//
+// The poll itself gives the first proof: a snapshot shows a buzz or a round
+// that Realtime did not deliver within STALE_LOCK_CONFIRM_MS, and no frame of
+// any kind arrived meanwhile. From then the hook reads the game every
+// SUSPECT_RESYNC_INTERVAL_MS, for at most SUSPECT_WATCH_MS after the last such
+// proof. It stops at once when any Realtime frame arrives or the channel
+// rejoins. It does not run while the channel is known to be down: that state
+// already polls, and a wide outage must not triple the REST load. Both must
+// divide LOCKED_RESYNC_INTERVAL_MS / RESYNC_INTERVAL_MS evenly (those cadences
+// are every 3rd and every 12th tick of this one).
+export const SUSPECT_RESYNC_INTERVAL_MS = 5_000;
+export const SUSPECT_WATCH_MS = 30_000;
 
 // Explicit column list for the active_games hydrate — every field the reducer
 // reads, and nothing else. Deliberately NOT `select("*")`: the per-game
@@ -575,12 +596,32 @@ export function useGameChannel(gameCode: string): {
       if (lockLog.length > LOCK_LOG_SIZE) lockLog.shift();
       return lockSeq;
     }
+    // Every Realtime frame this page has received, of any table and either
+    // channel. A dead socket delivers none, so one frame is proof of life.
+    let frames = 0;
+    let lastFrameAt: number | null = null;
+    // Until when the backstop reads the game on every tick (see
+    // SUSPECT_RESYNC_INTERVAL_MS). 0: Realtime is trusted.
+    let suspectUntil = 0;
+    function noteFrame(): void {
+      frames += 1;
+      lastFrameAt = Date.now();
+      suspectUntil = 0;
+    }
+    // How long this page has heard nothing from Realtime, as log text.
+    function silentMs(): string {
+      return lastFrameAt === null ? "never" : String(Date.now() - lastFrameAt);
+    }
     // Did Realtime itself deliver the repaired state `fresh` after this client
     // learned `stale` (its last sighting before the snapshot `snapshotSeq`)?
     // Only the same lock in the same round counts. A different team's buzz or
     // the next round's start is a later write, and says nothing about whether
     // the clear before it was delivered.
-    function realtimeDelivered(stale: string, fresh: ActiveGame, snapshotSeq: number): boolean {
+    function realtimeDelivered(
+      stale: string | null,
+      fresh: ActiveGame,
+      snapshotSeq: number,
+    ): boolean {
       const freshLock = fresh.buzzed_team_id ?? null;
       let learnedSeq = 0;
       for (const o of lockLog) {
@@ -595,20 +636,33 @@ export function useGameChannel(gameCode: string): {
       );
     }
     const confirmTimers = new Set<number>();
-    // Diagnostic for #254: a backstop tick found a different lock in the DB
-    // than the one held here. The poll has already repaired the state. Warn
-    // only if Realtime never delivers the repaired value within
-    // STALE_LOCK_CONFIRM_MS, i.e. the event really was lost. This warning is
-    // what makes dropped Realtime events visible in Grafana.
-    function confirmStaleLock(stale: string, fresh: ActiveGame, snapshotSeq: number): void {
+    // A snapshot found a different buzz lock or round in the DB than the one
+    // held here (`stale` is the lock this page had, null for none). The poll
+    // has already repaired the state. Wait STALE_LOCK_CONFIRM_MS for the
+    // Realtime frame that would prove nothing was dropped, then:
+    //   - with the channel up and no frame of any kind since, stop trusting
+    //     the socket and poll fast (SUSPECT_RESYNC_INTERVAL_MS);
+    //   - if the page was holding a lock (#254), log the warning that makes a
+    //     lost lock change visible in Grafana. `realtime` says whether the
+    //     channel was up (a silent loss) or already known to be down.
+    function watchRepair(stale: string | null, fresh: ActiveGame, snapshotSeq: number): void {
       if (realtimeDelivered(stale, fresh, snapshotSeq)) return;
+      const framesAtRepair = frames;
+      const channelUp = !realtimeDisconnected;
       const id = window.setTimeout(() => {
         confirmTimers.delete(id);
-        if (cancelled || realtimeDelivered(stale, fresh, snapshotSeq)) return;
+        if (cancelled || goneTornDown || realtimeDelivered(stale, fresh, snapshotSeq)) return;
+        if (channelUp && !realtimeDisconnected && frames === framesAtRepair) {
+          suspectUntil = Date.now() + SUSPECT_WATCH_MS;
+        }
+        if (stale === null) return;
         log("warn", "stale_buzz_lock_resynced", {
           game_code: gameCode,
           stale_team: stale,
           fresh_team: fresh.buzzed_team_id ?? "none",
+          realtime: channelUp ? "up" : "down",
+          silent_ms: silentMs(),
+          ...page.snapshot(),
         });
       }, STALE_LOCK_CONFIRM_MS);
       confirmTimers.add(id);
@@ -707,6 +761,8 @@ export function useGameChannel(gameCode: string): {
       }
       clearRecoveryTimer();
       realtimeDisconnected = false;
+      // A fresh join on a working socket: trust Realtime again.
+      suspectUntil = 0;
       subscribedAt = Date.now();
       setStatus("subscribed");
       // Re-read the whole game: Realtime does not replay what it missed, so
@@ -731,6 +787,9 @@ export function useGameChannel(gameCode: string): {
           channel: "game",
           ...page.snapshot(),
           socket: socketState(),
+          // For a heartbeat timeout this is the time the page sat on a dead
+          // socket: the number the shorter heartbeat is meant to bring down.
+          silent_ms: silentMs(),
           up_ms: subscribedAt === null ? "never" : String(Date.now() - subscribedAt),
           drop: String(drops),
         });
@@ -860,6 +919,7 @@ export function useGameChannel(gameCode: string): {
       for (const event of SONG_SIGNAL_EVENTS) {
         gameChannel.on("broadcast", { event }, (message) => {
           if (cancelled || goneTornDown || generation !== channelGeneration) return;
+          noteFrame();
           const signal = readSongSignal(event, message?.payload, Date.now());
           if (signal) setSongSignal(signal);
         });
@@ -870,6 +930,7 @@ export function useGameChannel(gameCode: string): {
           { event: "*", schema: "public", table: "active_games", filter },
           (payload) => {
             const typed = payload as PostgresChangePayload<ActiveGame>;
+            noteFrame();
             observeServerTime(typed.commit_timestamp);
             recordFanout("game", typed.commit_timestamp);
             // Resolve the local player's open buzz span the moment we see the
@@ -892,6 +953,7 @@ export function useGameChannel(gameCode: string): {
           { event: "*", schema: "public", table: "game_teams", filter },
           (payload) => {
             const typed = payload as PostgresChangePayload<Team>;
+            noteFrame();
             observeServerTime(typed.commit_timestamp);
             recordFanout("team", typed.commit_timestamp);
             dispatchOrQueue({ type: "TEAM_CHANGE", payload: typed });
@@ -902,6 +964,7 @@ export function useGameChannel(gameCode: string): {
           { event: "*", schema: "public", table: "game_rounds", filter },
           (payload) => {
             const typed = payload as PostgresChangePayload<GameRound>;
+            noteFrame();
             observeServerTime(typed.commit_timestamp);
             recordFanout("round", typed.commit_timestamp);
             // Resolve any open score span for this round (click → ROUND_CHANGE).
@@ -963,8 +1026,14 @@ export function useGameChannel(gameCode: string): {
       buzzChannel = supabase
         .channel(`buzz:${gameCode}`, { config: { private: true } })
         .on("broadcast", { event: "buzz_locked" }, ({ payload }) => {
+          noteFrame();
           if (isBuzzLock(payload)) {
             if (payload.buzz_attempt_id !== undefined) gameColumns = attemptColumns;
+            // The page was told about this lock, whichever transport said it.
+            // Without this sighting, a lock learned here only, whose clear is
+            // then lost, was judged against the round's older "no lock" frame
+            // and never logged.
+            observeLock(payload, true);
             dispatchOrQueue({ type: "BUZZ_LOCK", lock: payload });
           }
         })
@@ -1036,10 +1105,12 @@ export function useGameChannel(gameCode: string): {
     // Periodic catch-up in case a Realtime event was dropped (see comments on
     // RESYNC_INTERVAL_MS / LOCKED_RESYNC_INTERVAL_MS). Idempotent — HYDRATE
     // returns the same state ref when nothing changed, so quiet ticks cost
-    // ~3 REST queries with zero re-renders. One interval at the tight cadence;
-    // it hydrates every tick while disconnected or holding a buzz lock and
-    // every Nth tick otherwise (the 60s quiet cadence).
-    const quietEveryNthTick = RESYNC_INTERVAL_MS / LOCKED_RESYNC_INTERVAL_MS;
+    // ~3 REST queries with zero re-renders. One 5 s interval: it hydrates on
+    // every tick while the socket is suspect, every 3rd (15 s) while
+    // disconnected, holding a buzz lock or just back, every 12th (60 s)
+    // otherwise.
+    const tightEveryNthTick = LOCKED_RESYNC_INTERVAL_MS / SUSPECT_RESYNC_INTERVAL_MS;
+    const quietEveryNthTick = RESYNC_INTERVAL_MS / SUSPECT_RESYNC_INTERVAL_MS;
     let resyncId: number | null = null;
     function startResync(): void {
       if (resyncId !== null) return;
@@ -1047,16 +1118,23 @@ export function useGameChannel(gameCode: string): {
       resyncId = window.setInterval(() => {
         if (cancelled) return;
         tick += 1;
+        const now = Date.now();
         const resumedAt = page.resumedAt();
-        if (
+        // Every tick while the socket is suspected dead; every 15 s while
+        // disconnected, holding a lock or just back; every 60 s otherwise.
+        const suspect = suspectUntil > now && !realtimeDisconnected;
+        const tight =
           realtimeDisconnected ||
           gameRef.current?.buzzed_team_id != null ||
-          (resumedAt > 0 && Date.now() - resumedAt < RESUME_WATCH_MS) ||
+          (resumedAt > 0 && now - resumedAt < RESUME_WATCH_MS);
+        if (
+          suspect ||
+          (tight && tick % tightEveryNthTick === 0) ||
           tick % quietEveryNthTick === 0
         ) {
           void hydrate({ resync: true });
         }
-      }, LOCKED_RESYNC_INTERVAL_MS);
+      }, SUSPECT_RESYNC_INTERVAL_MS);
     }
     function stopResync(): void {
       if (resyncId !== null) {
@@ -1171,13 +1249,18 @@ export function useGameChannel(gameCode: string): {
             if (roundInsert && roundInsert.requestId >= requestId && game.status !== "ended") {
               game = deriveRoundAdvance(game, roundInsert.row);
             }
-            // Only a lock taken from the snapshot can be a backstop repair.
+            // Only a row taken from the snapshot can be a backstop repair.
             const lastGame = gameRef.current;
             if (game === freshGame && (!lastGame || !gameIsOlder(freshGame, lastGame))) {
               const snapshotSeq = observeLock(freshGame, false);
-              const lastLock = lastGame?.buzzed_team_id;
-              if (resync && lastLock && freshGame.buzzed_team_id !== lastLock) {
-                confirmStaleLock(lastLock, freshGame, snapshotSeq);
+              if (resync && lastGame) {
+                const lastLock = lastGame.buzzed_team_id ?? null;
+                if (
+                  lastLock !== (freshGame.buzzed_team_id ?? null) ||
+                  lastGame.round_number !== freshGame.round_number
+                ) {
+                  watchRepair(lastLock, freshGame, snapshotSeq);
+                }
               }
             }
             dispatch({

@@ -137,6 +137,7 @@ describe("useGameChannel - a dropped Realtime connection", () => {
           sub_status: "CHANNEL_ERROR",
           reason: "socket closed: 1006",
           channel: "game",
+          silent_ms: expect.stringMatching(/^(never|[0-9]+)$/),
           visibility: "visible",
           online: "true",
           socket: "open",
