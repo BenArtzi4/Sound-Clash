@@ -412,7 +412,7 @@ Migration 051. True for a game created by one of our own test runs, so durable h
 
 ### `game_secrets.host_country`
 
-Migration 067. The host's country as two capital letters, from `POST /games?country=` (`api-contracts.md §2.2`), or NULL when it is not known. The pickers read it to keep songs that are blocked there for last (`rpc-functions.md §3cc`). It is not on `active_games`, which every player can read, it is deleted with the game, and it is not copied to `game_history`.
+Migration 067. The host's country as two capital letters, from `POST /games?country=` (`api-contracts.md §2.2`), or NULL when it is not known. The pickers read it to keep songs that are blocked there for last (`rpc-functions.md §3cc`). It is not on `active_games`, which every player can read, it is deleted with the game, and it is not copied to `game_history`. The address of the create request holds it too, so it also stays in the server's access log and request trace until those expire.
 
 ### `game_secrets.manager_token`
 

@@ -1260,6 +1260,12 @@ def test_a_400_character_artist_key_is_accepted_by_the_model() -> None:
     assert body.artists.names == [key]
 
 
+async def test_artist_game_saves_the_country(client, db) -> None:
+    await _seed_artist_catalog(db)
+    body = {"artists": {"names": list(READY_ARTISTS)}}
+    assert await _create_and_read_country(client, db, "?country=FR", body) == "FR"
+
+
 async def test_200_artist_names_are_accepted(client, db) -> None:
     await _seed_artist_catalog(db)
     names = [*READY_ARTISTS, *(f"Made Up Artist {i}" for i in range(195))]
