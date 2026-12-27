@@ -223,8 +223,13 @@ export interface SongStartHandle {
     youtubeId?: string;
     preloaded?: boolean;
   }): void;
-  /** Call at the point of issuing loadVideoById to the player. */
-  loadIssued(): void;
+  /**
+   * Call at the point of issuing loadVideoById to the player. `startSeconds`
+   * is the song's start point and `prevState` the YouTube state the player was
+   * in (`start_seconds`, `prev_state`): on iOS 27.3 only loads at a start
+   * point above 0 get stuck, so the span must say which kind this was.
+   */
+  loadIssued(info?: { startSeconds?: number; prevState?: number | null }): void;
   /**
    * Call when the player reaches PLAYING or the load times out. A timeout may
    * pass the player's `loadedFraction` (0..1). After a timeout, a later PLAYING
@@ -236,6 +241,8 @@ export interface SongStartHandle {
   ): void;
   /** Call when a team's buzz lands before the song is PLAYING (it holds the load paused). */
   buzzed(): void;
+  /** Call for each nudge of a load stuck with media loaded (`nudges` on the span). */
+  nudged(): void;
   /**
    * Call on RPC failure or cancellation. Ends any pending stages, errored. After
    * a timeout it only ends the late watch, with `late_outcome` = reason.
@@ -248,6 +255,7 @@ const INERT_SONG_START: SongStartHandle = {
   loadIssued: () => {},
   playing: () => {},
   buzzed: () => {},
+  nudged: () => {},
   fail: () => {},
 };
 
@@ -267,12 +275,16 @@ export function startSongStart(attrs: {
   let loadStarted = false;
   let done = false;
   let buzzedBeforePlaying = false;
+  let nudges = 0;
   // Set while a timed-out load is still watched for its real start.
   let lateWatch: { timer: number; onHide: () => void } | null = null;
 
   const finish = (endTime: number): void => {
     done = true;
-    setAttrs(parent, { buzz_before_playing: buzzedBeforePlaying });
+    setAttrs(parent, {
+      buzz_before_playing: buzzedBeforePlaying,
+      nudges: nudges > 0 ? nudges : undefined,
+    });
     parent.end(endTime);
   };
   const finishIfSettled = (): void => {
@@ -310,9 +322,10 @@ export function startSongStart(attrs: {
       });
       finishIfSettled();
     },
-    loadIssued() {
+    loadIssued(info) {
       if (done || loadStarted || playbackAt !== undefined) return;
       loadStarted = true;
+      setAttrs(parent, { start_seconds: info?.startSeconds, prev_state: info?.prevState });
       const loadAt = performance.timeOrigin + performance.now();
       // Backdate the span only once a post-RPC load actually happens.
       if (rpcAt !== undefined) startChild(SPAN_OPS.songRpcToLoad, parent, rpcAt)?.end(loadAt);
@@ -351,6 +364,9 @@ export function startSongStart(attrs: {
     buzzed() {
       if (done) return;
       if (playbackAt === undefined || lateWatch !== null) buzzedBeforePlaying = true;
+    },
+    nudged() {
+      if (!done) nudges += 1;
     },
     fail(reason) {
       if (done) return;

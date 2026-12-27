@@ -177,6 +177,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
+- 2026-12-27: **Songs that sat loading on an iPhone host with iOS 27.3.** Since iOS 27.3, about one song in four stayed on loading on an iPhone host and did not play until the host pressed Retry playback, and that worked only half the time. The songs and the network were fine: the video was loaded and did not start. The host's player now gives such a song a pause and a play by itself after 3 seconds, the step that started every stuck song in the games we measured, and Retry playback does the same instead of loading the song again. (PR #522)
 - 2026-12-22: On a phone that missed a Next round (a weak connection, a locked screen), pressing BUZZ did nothing for up to a minute. The first press now brings the phone to the current round, so the next press counts. (PR #517)
 - 2026-12-20: The host console could show "Something went wrong" if a team buzzed while the host's player was still starting (for example right after a host reload). The buzz now just waits, and the song is ready, paused, once the player has started. (PR #513)
 - 2026-12-20: A phone that loses the live connection (screen lock, app switch, a weak network) now gets it back by itself and shows the game as it is: the scores, the round and who holds the buzz. Before, a few phones stayed on a slow 15-second refresh for the rest of the game. (PR #509)

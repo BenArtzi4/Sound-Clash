@@ -32,6 +32,26 @@ export interface YouTubePlayerHandle {
   // How much of the current load has arrived (getVideoLoadedFraction, 0..1);
   // 0 before any load or when the player can't say. Telemetry only.
   loadedFraction: () => number;
+  // The YouTube player state right now (getPlayerState), null before the
+  // player is ready. Telemetry only: what a new load is issued over.
+  playerState: () => number | null;
+}
+
+// A start that sat stuck with media loaded (see STUCK_AFTER_MS): the nudge the
+// player gave it, and the start that followed. Telemetry only.
+export interface StartNudgeInfo {
+  phase: "nudge" | "recovered";
+  // Which nudge of this song's load: 1, 2, ... (the player's own and the host's).
+  attempt: number;
+  // "auto": the player's own check. "tap": the host's Retry playback.
+  trigger: "auto" | "tap";
+  msAfterLoad: number;
+  // "recovered" only: how long after the nudge the song reached PLAYING.
+  msAfterNudge?: number;
+  // "nudge" only: seconds of media loaded ahead of the playhead, and the state.
+  aheadSeconds?: number;
+  state?: number;
+  videoId: string | null;
 }
 
 // The host's recovery button in the transport bar: Play song (a blocked
@@ -93,16 +113,25 @@ interface Props {
   // and left for the host to retry or skip. Not fired when the page
   // was hidden during the wait (a hidden page may legitimately not play),
   // after a newer load, or after pause() or stop(). `videoId` is the stalled
-  // load's video, so the parent can name the song.
+  // load's video, so the parent can name the song. `aheadSeconds`: media
+  // loaded ahead of the playhead; `nudges`: how often the load was nudged.
   onStartStall?: (info: {
     state: number;
     loadedFraction: number;
     retried: boolean;
     videoId: string | null;
+    aheadSeconds: number;
+    nudges: number;
   }) => void;
+  // Telemetry: a load that sat stuck with media loaded was nudged (pause, then
+  // play), and whether it then started. See STUCK_AFTER_MS.
+  onStartNudge?: (info: StartNudgeInfo) => void;
   // Telemetry: the song paused by itself within 5 s of starting (no pause()
-  // or stop() from the app, page visible). At most once per load.
-  onEarlyPause?: (msAfterStart: number) => void;
+  // or stop() from the app, page visible). At most once per load. `focus` is
+  // "player" when the YouTube frame held the keyboard focus at that moment,
+  // which a click or tap on the picture gives it: the host paused there.
+  // "page" proves nothing on phones, where a tap may not move the focus.
+  onEarlyPause?: (msAfterStart: number, focus: "player" | "page") => void;
   // Telemetry: the host tapped the recovery button (`controls` mode).
   onRecoveryTap?: (kind: PlayerRecovery) => void;
 }
@@ -140,6 +169,7 @@ const YT_STATE_ENDED = 0;
 const YT_STATE_PLAYING = 1;
 const YT_STATE_PAUSED = 2;
 const YT_STATE_BUFFERING = 3;
+const YT_STATE_UNSTARTED = -1;
 // How far one tap of the host's back / forward buttons moves the song, and how
 // long the "−10s" confirmation stays in the button bar.
 const SEEK_STEP_S = 10;
@@ -152,6 +182,25 @@ const PLAY_POLL_MAX_TICKS = 24;
 // has bytes within ~0.5 s (2.3-5.3 s on Fast 3G, measured 2026-10-15), so a
 // load with none at 10 s is one YouTube failed, and is issued once more.
 const START_STALL_MS = 10_000;
+// A stuck start. On iOS 27.3 (Safari and every other iPhone browser) a load at
+// a start point above 0:00 often sits in BUFFERING with seconds of media
+// loaded and never plays: 116 of 282 such loads in the games of 25-27 Dec 2026,
+// none of 147 loads at 0:00, 2 of 361 on iOS 27.2. Every one had 8-24 s of media
+// ahead of its playhead, so it is not the network, which is what the 10 s
+// watch above took it for. Loading the video again started half of them. A
+// pause and then a play (a buzz and Continue round) started 18 of 18. So a
+// load that is not PLAYING after STUCK_AFTER_MS, in BUFFERING or UNSTARTED with
+// at least STUCK_AHEAD_S of media ahead of its playhead, is nudged the same
+// way: pauseVideo, then playVideo NUDGE_PLAY_DELAY_MS later. A healthy embed
+// plays long before it holds that much media, so a slow network is never
+// nudged. If the song has not started NUDGE_AGAIN_MS after a nudge the host
+// gets Retry playback at once, and a load still stuck is nudged once more.
+const STUCK_AFTER_MS = 3_000;
+const STUCK_POLL_MS = 500;
+const STUCK_AHEAD_S = 5;
+const NUDGE_PLAY_DELAY_MS = 250;
+const NUDGE_AGAIN_MS = 2_500;
+const MAX_AUTO_NUDGES = 2;
 // onEarlyPause only counts a pause this soon after PLAYING; later pauses are
 // more likely the host tapping the video.
 const EARLY_PAUSE_WINDOW_MS = 5_000;
@@ -249,6 +298,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     onError,
     onPlaying,
     onStartStall,
+    onStartNudge,
     onEarlyPause,
     onRecoveryTap,
     idleLabel,
@@ -318,6 +368,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   const onErrorRef = useRef(onError);
   const onPlayingRef = useRef(onPlaying);
   const onStartStallRef = useRef(onStartStall);
+  const onStartNudgeRef = useRef(onStartNudge);
   const onEarlyPauseRef = useRef(onEarlyPause);
   const onRecoveryTapRef = useRef(onRecoveryTap);
   useEffect(() => {
@@ -325,6 +376,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     onErrorRef.current = onError;
     onPlayingRef.current = onPlaying;
     onStartStallRef.current = onStartStall;
+    onStartNudgeRef.current = onStartNudge;
     onEarlyPauseRef.current = onEarlyPause;
     onRecoveryTapRef.current = onRecoveryTap;
   });
@@ -368,6 +420,19 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   const startWatchRef = useRef<number | null>(null);
   const startWatchGenRef = useRef(0);
   const retriedRef = useRef(false);
+  // The stuck-start check (see STUCK_AFTER_MS): its poll and the pending play
+  // of a nudge, both cancelled with the start watch. Per song: when its load
+  // was issued, how often it was nudged (`autoNudgesRef`: by the check alone),
+  // when and how the last nudge went out (0: none is waiting for its start),
+  // and whether the host's Retry playback already nudged it.
+  const stuckWatchRef = useRef<number | null>(null);
+  const nudgeTimerRef = useRef<number | null>(null);
+  const loadAtRef = useRef(0);
+  const nudgesRef = useRef(0);
+  const autoNudgesRef = useRef(0);
+  const nudgedAtRef = useRef(0);
+  const nudgeTriggerRef = useRef<"auto" | "tap">("auto");
+  const tapNudgedRef = useRef(false);
   // Early pause: when the current load first reached PLAYING, whether it was
   // already reported, and whether the app itself asked this player to pause
   // (pause() for a buzz, stop()) since it last played.
@@ -391,6 +456,43 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       window.clearTimeout(startWatchRef.current);
       startWatchRef.current = null;
     }
+    if (stuckWatchRef.current !== null) {
+      window.clearInterval(stuckWatchRef.current);
+      stuckWatchRef.current = null;
+    }
+    if (nudgeTimerRef.current !== null) {
+      window.clearTimeout(nudgeTimerRef.current);
+      nudgeTimerRef.current = null;
+    }
+  }, []);
+
+  // Seconds of media loaded ahead of the current load's playhead, to 0.1 s; 0
+  // when the player can't say. getVideoLoadedFraction is the END of the loaded
+  // range as a share of the video, so the start point is taken off.
+  const mediaAhead = useCallback((): number => {
+    const player = playerRef.current;
+    if (!player || !isCurrentVideo()) return 0;
+    const duration = player.getDuration() || 0;
+    const loaded = player.getVideoLoadedFraction() || 0;
+    if (duration <= 0 || loaded <= 0) return 0;
+    const head = Math.max(player.getCurrentTime() || 0, songStartRef.current);
+    return Math.max(0, Math.round((loaded * duration - head) * 10) / 10);
+  }, [isCurrentVideo]);
+
+  // A nudged load reached PLAYING: report it once.
+  const reportNudgedStart = useCallback(() => {
+    const nudgedAt = nudgedAtRef.current;
+    if (nudgedAt === 0) return;
+    nudgedAtRef.current = 0;
+    const now = Date.now();
+    onStartNudgeRef.current?.({
+      phase: "recovered",
+      attempt: nudgesRef.current,
+      trigger: nudgeTriggerRef.current,
+      msAfterLoad: now - loadAtRef.current,
+      msAfterNudge: now - nudgedAt,
+      videoId: videoIdRef.current,
+    });
   }, []);
 
   // Arm (or re-arm) PLAYING detection for a load: reset the dedupe flag and
@@ -416,6 +518,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
         playingAtRef.current = Date.now();
         earlyPauseReportedRef.current = false;
         onPlayingRef.current?.("poll");
+        reportNudgedStart();
       }
       if (
         (playingFiredRef.current || ticks >= PLAY_POLL_MAX_TICKS) &&
@@ -425,17 +528,87 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
         playWatchRef.current = null;
       }
     }, PLAY_POLL_MS);
-  }, [isCurrentVideo, setRecovery]);
+  }, [isCurrentVideo, reportNudgedStart, setRecovery]);
+
+  // Nudge a load that sits stuck with media loaded: pause, then play (see
+  // STUCK_AFTER_MS). The host's tap does both at once, inside the tap; the
+  // player's own check lets the pause land first. Never a reload.
+  const nudge = useCallback(
+    (trigger: "auto" | "tap", aheadSeconds: number) => {
+      const player = playerRef.current;
+      if (!player) return;
+      const gen = startWatchGenRef.current;
+      nudgesRef.current += 1;
+      nudgedAtRef.current = Date.now();
+      nudgeTriggerRef.current = trigger;
+      onStartNudgeRef.current?.({
+        phase: "nudge",
+        attempt: nudgesRef.current,
+        trigger,
+        msAfterLoad: nudgedAtRef.current - loadAtRef.current,
+        aheadSeconds,
+        state: player.getPlayerState(),
+        videoId: videoIdRef.current,
+      });
+      // The PLAYING poll ran out after 6 s; a nudged start needs it again.
+      armPlaying();
+      player.pauseVideo();
+      if (trigger === "tap") {
+        player.playVideo();
+        return;
+      }
+      nudgeTimerRef.current = window.setTimeout(() => {
+        nudgeTimerRef.current = null;
+        if (gen !== startWatchGenRef.current || playingFiredRef.current) return;
+        playerRef.current?.playVideo();
+      }, NUDGE_PLAY_DELAY_MS);
+    },
+    [armPlaying],
+  );
 
   // Arm the start watch for the load just issued (see onStartStall). If the
   // load has loaded nothing after 10 s of a visible page, it is issued once
-  // more with its own watch, which only reports. Refs only, so it is stable
-  // for the []-memoised handle.
+  // more with its own watch, which only reports. Until then a poll looks for
+  // a start stuck with media loaded and nudges it (see STUCK_AFTER_MS). Refs
+  // only, so it is stable for the []-memoised handle.
   const armStartWatch = useCallback(() => {
     const watch = (): void => {
       cancelStartWatch();
       const gen = startWatchGenRef.current;
       const armedAt = Date.now();
+      let lastNudgeAt = 0;
+      const stuckWatch = window.setInterval(() => {
+        const player = playerRef.current;
+        const now = Date.now();
+        if (
+          gen !== startWatchGenRef.current ||
+          !player ||
+          playingFiredRef.current ||
+          now - armedAt >= START_STALL_MS
+        ) {
+          window.clearInterval(stuckWatch);
+          if (stuckWatchRef.current === stuckWatch) stuckWatchRef.current = null;
+          return;
+        }
+        if (now - armedAt < STUCK_AFTER_MS) return;
+        if (document.visibilityState !== "visible" || visibilityChangedAtRef.current > armedAt) {
+          return;
+        }
+        if (lastNudgeAt !== 0) {
+          if (now - lastNudgeAt < NUDGE_AGAIN_MS) return;
+          // The nudge has not started the song: the host gets the button now.
+          if (!recoveryRef.current) setRecovery("stalled");
+        }
+        if (autoNudgesRef.current >= MAX_AUTO_NUDGES) return;
+        const state = player.getPlayerState();
+        if (state !== YT_STATE_BUFFERING && state !== YT_STATE_UNSTARTED) return;
+        const ahead = mediaAhead();
+        if (ahead < STUCK_AHEAD_S) return;
+        lastNudgeAt = now;
+        autoNudgesRef.current += 1;
+        nudge("auto", ahead);
+      }, STUCK_POLL_MS);
+      stuckWatchRef.current = stuckWatch;
       startWatchRef.current = window.setTimeout(() => {
         startWatchRef.current = null;
         const player = playerRef.current;
@@ -455,6 +628,8 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
           loadedFraction,
           retried: retry,
           videoId,
+          aheadSeconds: mediaAhead(),
+          nudges: nudgesRef.current,
         });
         if (!retry) return;
         retriedRef.current = true;
@@ -465,7 +640,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       }, START_STALL_MS);
     };
     watch();
-  }, [armPlaying, cancelStartWatch, isCurrentVideo, setRecovery]);
+  }, [armPlaying, cancelStartWatch, isCurrentVideo, mediaAhead, nudge, setRecovery]);
 
   const loadSong = useCallback(
     (videoId: string, startSeconds = 0, startPaused = false) => {
@@ -478,6 +653,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       replayFromRef.current = null;
       seekOnPlayRef.current = null;
       retriedRef.current = false;
+      nudgesRef.current = 0;
+      autoNudgesRef.current = 0;
+      nudgedAtRef.current = 0;
+      tapNudgedRef.current = false;
+      loadAtRef.current = Date.now();
       songStartRef.current = startSeconds;
       videoIdRef.current = videoId;
       setTransport("idle");
@@ -605,6 +785,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
                   playWatchRef.current = null;
                 }
                 onPlayingRef.current?.("statechange");
+                reportNudgedStart();
               }
             }
             if (event.data === YT_STATE_PAUSED && playingFiredRef.current) {
@@ -620,7 +801,10 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
               const msAfterStart = Date.now() - playingAtRef.current;
               if (msAfterStart <= EARLY_PAUSE_WINDOW_MS) {
                 earlyPauseReportedRef.current = true;
-                onEarlyPauseRef.current?.(msAfterStart);
+                onEarlyPauseRef.current?.(
+                  msAfterStart,
+                  document.activeElement === containerRef.current ? "player" : "page",
+                );
               }
             }
             if (
@@ -655,7 +839,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       playerRef.current = null;
       if (typeof player?.destroy === "function") player.destroy();
     };
-  }, [cancelStartWatch, iframeLoad, isCurrentVideo, setRecovery]);
+  }, [cancelStartWatch, iframeLoad, isCurrentVideo, reportNudgedStart, setRecovery]);
 
   useImperativeHandle(
     ref,
@@ -725,6 +909,13 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
           return 0;
         }
       },
+      playerState: () => {
+        try {
+          return playerRef.current?.getPlayerState() ?? null;
+        } catch {
+          return null;
+        }
+      },
     }),
     [armPlaying, cancelStartWatch, loadSong, setRecovery],
   );
@@ -779,7 +970,29 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       const action = recoveryRef.current;
       if (action && videoId) {
         onRecoveryTapRef.current?.(action);
-        loadSong(videoId, action === "from-start" ? 0 : songStartRef.current);
+        // A load stuck with media loaded (see STUCK_AFTER_MS) starts on a pause
+        // and a play, where a second load fails as often as the first. So the
+        // first Retry playback of a song does that, inside the tap, also for a
+        // song our own nudge left paused; the next one loads the song again.
+        const state = player.getPlayerState();
+        const ahead =
+          action === "stalled" &&
+          !tapNudgedRef.current &&
+          (state === YT_STATE_BUFFERING ||
+            state === YT_STATE_UNSTARTED ||
+            state === YT_STATE_PAUSED)
+            ? mediaAhead()
+            : 0;
+        if (ahead >= STUCK_AHEAD_S) {
+          tapNudgedRef.current = true;
+          appPauseRef.current = false;
+          hostPausedRef.current = false;
+          setRecovery(null);
+          armStartWatch();
+          nudge("tap", ahead);
+        } else {
+          loadSong(videoId, action === "from-start" ? 0 : songStartRef.current);
+        }
       }
       return;
     }

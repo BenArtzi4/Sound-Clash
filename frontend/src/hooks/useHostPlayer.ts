@@ -1,5 +1,9 @@
 import { useEffect, useRef } from "react";
-import type { PlayerRecovery, YouTubePlayerHandle } from "../components/YouTubePlayer";
+import type {
+  PlayerRecovery,
+  StartNudgeInfo,
+  YouTubePlayerHandle,
+} from "../components/YouTubePlayer";
 import { useToast } from "../context/useToast";
 import { peekNextSongDirect, type PeekedSong } from "./usePeekNextSong";
 import type { SongSignalEvent } from "../lib/songLoading";
@@ -33,7 +37,8 @@ export interface HostPlayer {
   handlePlayerPlaying: (detection: "statechange" | "poll") => void;
   handlePlayerError: (code: number, videoId: string | null, liveSong: Song | null) => void;
   handleStartStall: (info: StartStallInfo, liveSong: Song | null) => void;
-  handleEarlyPause: (msAfterStart: number, liveSong: Song | null) => void;
+  handleStartNudge: (info: StartNudgeInfo, liveSong: Song | null) => void;
+  handleEarlyPause: (msAfterStart: number, focus: "player" | "page", liveSong: Song | null) => void;
   handleRecoveryTap: (kind: PlayerRecovery) => void;
 
   // Imperative surface for handleNextRound + the mid-round song resolver.
@@ -60,6 +65,8 @@ interface StartStallInfo {
   loadedFraction: number;
   retried: boolean;
   videoId: string | null;
+  aheadSeconds: number;
+  nudges: number;
 }
 
 // The `code` a silent load failure is logged with in yt_preload_error. YouTube
@@ -258,7 +265,9 @@ export function useHostPlayer(
 
   // The live song has not started 10 s after its load (the player's own start
   // watch), or paused by itself right after starting. `retried`: the player
-  // had loaded nothing, so it issued the load once more.
+  // had loaded nothing, so it issued the load once more. `ahead_s`: seconds of
+  // media loaded ahead of the playhead (several with no start = a stuck
+  // player, not the network); `nudges`: how often the player nudged the load.
   //
   // A load that loaded nothing is also logged as yt_preload_error, the event
   // the hidden standby logged until 2026-10-31 and the one the weekly
@@ -274,6 +283,8 @@ export function useHostPlayer(
       state: String(info.state),
       loaded_fraction: String(info.loadedFraction),
       retried: String(info.retried),
+      ahead_s: String(info.aheadSeconds),
+      nudges: String(info.nudges),
       ...songFields(liveSong),
     });
     if (info.retried && info.videoId !== null) {
@@ -284,13 +295,43 @@ export function useHostPlayer(
     }
   }
 
-  function handleEarlyPause(msAfterStart: number, liveSong: Song | null) {
+  // `focus`: "player" when the YouTube frame held the focus, which a click or
+  // tap on the picture gives it, so the host paused the song there.
+  function handleEarlyPause(msAfterStart: number, focus: "player" | "page", liveSong: Song | null) {
     log("warn", "yt_live_stall", {
       kind: "early_pause",
       game_code: gameCode,
       ms_after_start: String(Math.round(msAfterStart)),
+      focus,
       ...songFields(liveSong),
     });
+  }
+
+  // A load that sat stuck with media loaded (iOS 27.3, see YouTubePlayer's
+  // STUCK_AFTER_MS) was nudged with a pause and a play, by the player's own
+  // check ("auto") or by the host's Retry playback ("tap"); `recovered` is the
+  // start that followed, with how long it took. Together they say how many
+  // starts get stuck and whether the nudge frees them.
+  function handleStartNudge(info: StartNudgeInfo, liveSong: Song | null) {
+    const fields: Record<string, string> = {
+      phase: info.phase,
+      attempt: String(info.attempt),
+      trigger: info.trigger,
+      game_code: gameCode,
+      ms_after_load: String(Math.round(info.msAfterLoad)),
+    };
+    if (info.msAfterNudge !== undefined) {
+      fields.ms_after_nudge = String(Math.round(info.msAfterNudge));
+    }
+    if (info.aheadSeconds !== undefined) fields.ahead_s = String(info.aheadSeconds);
+    if (info.state !== undefined) fields.state = String(info.state);
+    log(info.phase === "nudge" ? "warn" : "info", "yt_stuck_start", {
+      ...fields,
+      ...songFields(liveSong),
+    });
+    if (info.phase !== "nudge") return;
+    if (songStartVideoRef.current !== null) songStartRef.current?.nudged();
+    else lateSongStartRef.current?.handle.nudged();
   }
 
   // Tell the room the round's song is no longer loading (PLAYING, an error, the
@@ -346,7 +387,10 @@ export function useHostPlayer(
     if (!target) return;
     if (songStartRef.current) {
       songStartVideoRef.current = song.youtube_id;
-      songStartRef.current.loadIssued();
+      songStartRef.current.loadIssued({
+        startSeconds: song.start_time,
+        prevState: target.playerState(),
+      });
     }
     if (startPaused) target.loadVideoById(song.youtube_id, song.start_time, true);
     else target.loadVideoById(song.youtube_id, song.start_time);
@@ -463,6 +507,7 @@ export function useHostPlayer(
     handlePlayerPlaying,
     handlePlayerError,
     handleStartStall,
+    handleStartNudge,
     handleEarlyPause,
     handleRecoveryTap,
     livePlayer,
