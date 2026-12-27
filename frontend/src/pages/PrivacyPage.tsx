@@ -118,7 +118,7 @@ export function PrivacyPage() {
             Write to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> with any question, or
             to have a game's data removed sooner.
           </p>
-          <p className={styles.updated}>Updated 22 December 2026.</p>
+          <p className={styles.updated}>Updated 27 December 2026.</p>
         </section>
 
         <div className={styles.backRow}>
