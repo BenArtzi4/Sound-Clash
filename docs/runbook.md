@@ -60,6 +60,26 @@ Players auto-recover on their next navigation — no blank screens. (There is
 still one exception: an anon-key/URL rotation, §3.3, changes config that a
 running session can't pick up without a refresh.)
 
+The same recovery runs when a page's files fail for another reason (a short
+network failure, or the browser cancelling the downloads of a page it is
+leaving): no deploy is needed for it. Two rules since December 2026:
+
+- **One reload per failure.** Vite reports every failed file of a page with its
+  own event (a page has several stylesheets). The first starts the reload; the
+  others are part of the same failure and are ignored for 10 s
+  (`RELOAD_PENDING_MS`), and the `ErrorBoundary` keeps the loading screen up for
+  that time instead of showing "Something went wrong" and reporting to Sentry.
+  If the page is still there after 10 s, the error is shown and reported.
+- **The host console never reloads by itself** (`holdAutoReload`, taken while
+  `ManagerConsolePage` is mounted). It plays the song, and the analytics files
+  that load a moment after the page use the same Vite loader. A page file that
+  fails there reaches the Reload button instead.
+
+Reading Sentry issue SOUND-CLASH-FRONTEND-3 ("Unable to preload CSS ..."): the
+file it names tells the case. The FIRST stylesheet of a page (Skeleton for the
+console and the Display) means a reload was tried and did not help. Any other
+file name on a build from before this rule was the double report it removes.
+
 ### 1.3 Database migrations
 
 Migrations are NOT auto-applied. Apply only the new file, from a checkout linked to the production project (`supabase link`), with an absolute path:

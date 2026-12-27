@@ -32,6 +32,7 @@ import { useHostPlayer } from "../hooks/useHostPlayer";
 import { useScoring } from "../hooks/useScoring";
 import { useSetlistProgress } from "../hooks/useSetlistProgress";
 import { forgetFinishedGame, getFinishedGameStart, parseRecoveryHash } from "../lib/managerToken";
+import { holdAutoReload } from "../lib/preloadError";
 import {
   ARTIST_POINTS,
   BONUS_POINTS,
@@ -47,6 +48,9 @@ const LAPTOP_LAYOUT = "(min-width: 1024px)";
 
 export function ManagerConsolePage() {
   const { gameCode = "" } = useParams<{ gameCode: string }>();
+  // This page plays the song, so nothing may reload it by itself: a file that
+  // fails to load in the background is left to the Reload button instead.
+  useEffect(() => holdAutoReload(), []);
   return <ManagerConsole key={gameCode} gameCode={gameCode} />;
 }
 

@@ -1,9 +1,11 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { isReloadPending, RELOAD_PENDING_MS } from "../lib/preloadError";
 import { reportError } from "../lib/sentry";
+import { RouteFallback } from "./RouteFallback";
 import styles from "./ErrorBoundary.module.css";
 
 type Props = { children: ReactNode };
-type State = { hasError: boolean };
+type State = { hasError: boolean; waitingForReload: boolean };
 
 // App-level backstop so a render crash shows a recoverable screen instead of a
 // blank white page. Its most important job is the mid-game deploy case: a stale
@@ -18,16 +20,44 @@ type State = { hasError: boolean };
 // throws the same error again. A full reload re-fetches index.html with the
 // current content-hashes.
 //
+// One case is not a crash: the preloadError handler has ALREADY started its
+// reload, and the same failed page load throws here a moment later (Vite
+// reports each failed stylesheet separately, and a cancelled script import
+// comes back empty). The new page is on its way, so the boundary keeps the
+// loading screen up and reports nothing. If the page is still here after
+// RELOAD_PENDING_MS the reload did not happen: then it is a real crash, shown
+// and reported as usual.
+//
 // Must be a class: React error boundaries have no hook equivalent
 // (getDerivedStateFromError / componentDidCatch).
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = { hasError: false };
+  state: State = { hasError: false, waitingForReload: false };
+
+  private reloadWait: number | null = null;
 
   static getDerivedStateFromError(): State {
-    return { hasError: true };
+    return { hasError: true, waitingForReload: isReloadPending() };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    if (this.state.waitingForReload || isReloadPending()) {
+      if (this.reloadWait === null) {
+        this.reloadWait = window.setTimeout(() => {
+          this.reloadWait = null;
+          this.setState({ waitingForReload: false });
+          this.report(error, info);
+        }, RELOAD_PENDING_MS);
+      }
+      return;
+    }
+    this.report(error, info);
+  }
+
+  componentWillUnmount(): void {
+    if (this.reloadWait !== null) window.clearTimeout(this.reloadWait);
+  }
+
+  private report(error: Error, info: ErrorInfo): void {
     // React's boundary swallows the error before it reaches window.onerror, so
     // Sentry's global handler never sees it: report it explicitly (Faro picks
     // up the console line). Best-effort; neither call may throw.
@@ -41,6 +71,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render(): ReactNode {
     if (!this.state.hasError) return this.props.children;
+    if (this.state.waitingForReload) return <RouteFallback />;
     return (
       <div className={styles.wrap} role="alert">
         <div className={styles.card}>

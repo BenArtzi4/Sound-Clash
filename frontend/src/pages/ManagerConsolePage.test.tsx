@@ -41,6 +41,18 @@ vi.mock("../hooks/useManagerActions", () => ({
   extendGameDirect: vi.fn(),
 }));
 
+// The hold the console takes on automatic page reloads (lib/preloadError.ts).
+// The handler itself has its own tests; here it is only "taken while the
+// console is open, given back when it closes".
+const autoReload = vi.hoisted(() => {
+  const release = vi.fn();
+  return { release, hold: vi.fn(() => release) };
+});
+vi.mock("../lib/preloadError", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/preloadError")>()),
+  holdAutoReload: autoReload.hold,
+}));
+
 vi.mock("../hooks/useSelectNextSong", () => ({
   selectNextSongDirect: vi.fn(),
 }));
@@ -343,6 +355,20 @@ describe("ManagerConsolePage", () => {
     renderConsole();
     expect(screen.getByText(/you're not the host of this game/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /back to home/i })).toBeInTheDocument();
+  });
+
+  // The console plays the song. A file that fails to load in the background
+  // (the analytics files load a moment after the page) must never reload it.
+  it("holds off automatic page reloads for as long as it is open", () => {
+    // The page of the test before this one is unmounted after this file's
+    // afterEach has cleared the mocks, so its release is still counted here.
+    autoReload.hold.mockClear();
+    autoReload.release.mockClear();
+    const view = renderConsole();
+    expect(autoReload.hold).toHaveBeenCalledTimes(1);
+    expect(autoReload.release).not.toHaveBeenCalled();
+    view.unmount();
+    expect(autoReload.release).toHaveBeenCalledTimes(1);
   });
 
   it("renders connecting state while subscribing", () => {
