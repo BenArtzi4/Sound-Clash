@@ -187,7 +187,7 @@ const PLAY_POLL_MAX_TICKS = 24;
 // has bytes within ~0.5 s (2.3-5.3 s on Fast 3G, measured 2026-10-15), so a
 // load with none at 10 s is one YouTube failed, and is issued once more.
 const START_STALL_MS = 10_000;
-// A stuck start. On iOS 27.3 (Safari and every other iPhone browser) a load at
+// A stuck start. On iOS 27.3 (seen in Safari and Edge) a load at
 // a start point above 0:00 often sits in BUFFERING with seconds of media
 // loaded and never plays: 116 of 282 such loads in the host games of 25-27 Dec
 // 2026, none of 147 loads at 0:00, 2 of 250 such loads on iOS 27.2. The 89 that
@@ -195,7 +195,7 @@ const START_STALL_MS = 10_000;
 // network, which is what the 10 s watch above took it for. Loading the video
 // again started about half of them. Where a team buzzed during such a stall
 // and the host then tapped Continue round (a pauseVideo, 0.6-14 s later a
-// playVideo), the song started within 0.4 s in 21 of 21 rounds, on two
+// playVideo), the song started within 0.4 s in 18 of 18 rounds, on two
 // phones. Nothing was measured on an iPhone beyond that: whether the pause is
 // needed, whether a play that does not follow a tap is allowed, and what
 // iOS 27.3.1 does, which often starts such a load by itself after 6-9 s.
