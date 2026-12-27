@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { startPlayerInit } from "../lib/telemetry";
+import { UNPLAYABLE_CODES } from "../lib/youtubeErrors";
 import { ForwardIcon, PauseIcon, PlayIcon, RewindIcon } from "./icons";
 import styles from "./YouTubePlayer.module.css";
 
@@ -62,6 +63,9 @@ export interface StartNudgeInfo {
 // The host's recovery button in the transport bar: Play song (a blocked
 // autoplay), Retry playback (a stall) or Play from start (a cue with no media).
 export type PlayerRecovery = "blocked" | "stalled" | "from-start";
+// "refused" is no recovery: YouTube will not play this video for this host, so
+// the same button says "Unavailable here" and is off until the next song.
+type CentreState = PlayerRecovery | "refused";
 
 interface Props {
   // Overrides the frame's data-testid (default "youtube-player"). The frame is
@@ -362,7 +366,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   // "paused", and "ended" once the song has played to its end (back replays
   // its last seconds, the centre button replays it).
   const [transport, setTransport] = useState<"idle" | "playing" | "paused" | "ended">("idle");
-  const [recovery, setRecoveryState] = useState<PlayerRecovery | null>(null);
+  const [recovery, setRecoveryState] = useState<CentreState | null>(null);
   const recoveryRef = useRef(recovery);
   const setRecovery = useCallback((value: typeof recovery) => {
     recoveryRef.current = value;
@@ -850,10 +854,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
             if (cancelled || !isCurrentVideo()) return;
             setErrorCode(event.data);
             if (videoIdRef.current) {
-              // After an error the host's Retry playback loads the song again.
+              // After an error the host's Retry playback loads the song again,
+              // unless YouTube refuses the video: then no retry can help.
               erroredRef.current = true;
               cancelStartWatch();
-              setRecovery("stalled");
+              setRecovery(UNPLAYABLE_CODES.has(event.data) ? "refused" : "stalled");
             }
             onErrorRef.current?.(event.data, videoIdRef.current);
           },
@@ -1073,7 +1078,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     if (recovery) {
       const videoId = videoIdRef.current;
       const action = recoveryRef.current;
-      if (action && videoId) {
+      if (action && action !== "refused" && videoId) {
         onRecoveryTapRef.current?.(action);
         // A load stuck with media loaded (see STUCK_AFTER_MS) started on a pause
         // and a play where a second load failed as often as the first. So the
@@ -1158,6 +1163,7 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
       blocked: "Play song",
       stalled: "Retry playback",
       "from-start": "Play from start",
+      refused: "Unavailable here",
     };
     const canSeek = transport !== "idle" && !recovery;
     // The host's buttons sit in their own bar next to the frame, never on the
@@ -1184,9 +1190,11 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
           </button>
           <button
             type="button"
-            className={`${styles.transportBtn} ${styles.transportToggle}`}
+            className={`${styles.transportBtn} ${styles.transportToggle} ${
+              recovery === "refused" ? styles.transportRefused : ""
+            }`}
             onClick={togglePlayback}
-            disabled={holdPlayback || (transport === "idle" && !recovery)}
+            disabled={holdPlayback || recovery === "refused" || (transport === "idle" && !recovery)}
             aria-label={
               recovery
                 ? recoveryLabel[recovery]

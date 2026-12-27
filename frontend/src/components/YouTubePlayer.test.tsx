@@ -1326,6 +1326,34 @@ describe("YouTubePlayer load health", () => {
       expect(player.pauseVideo).not.toHaveBeenCalled();
     });
 
+    it.each([100, 101, 150])(
+      "says Unavailable here, with nothing to tap, when YouTube refuses the video (%i)",
+      async (code) => {
+        const onRecoveryTap = vi.fn();
+        const { ref, player } = await mount({ controls: true, onRecoveryTap });
+        stuck(player);
+        act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+        act(() => lastConfig?.events?.onError?.({ data: code }));
+        expect(screen.queryByRole("button", { name: "Retry playback" })).toBeNull();
+        const button = screen.getByRole("button", { name: "Unavailable here" });
+        expect(button).toBeDisabled();
+        fireEvent.click(button);
+        // A buzz and Continue round, and the start watch's time, change nothing.
+        act(() => ref.current?.pause());
+        act(() => ref.current?.play());
+        await advance(12_000);
+        expect(screen.getByRole("button", { name: "Unavailable here" })).toBeDisabled();
+        expect(player.loadVideoById).toHaveBeenCalledTimes(1);
+        expect(onRecoveryTap).not.toHaveBeenCalled();
+
+        // The next song has its normal button.
+        act(() => ref.current?.loadVideoById("liveVIDEO02", 0));
+        expect(screen.queryByRole("button", { name: "Unavailable here" })).toBeNull();
+        state(1);
+        expect(screen.getByRole("button", { name: "Pause the song" })).toBeEnabled();
+      },
+    );
+
     it("Play from start loads the song at 0:00, whatever is loaded by then", async () => {
       const { ref, player } = await mount({ controls: true });
       player.getPlayerState.mockReturnValue(-1);

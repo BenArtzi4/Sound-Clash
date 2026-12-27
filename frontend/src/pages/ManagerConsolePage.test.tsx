@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forwardRef, type Ref, useImperativeHandle, useRef } from "react";
 import type { YouTubePlayerHandle } from "../components/YouTubePlayer";
 
+vi.mock("../lib/hostCountry", () => ({
+  hostCountry: vi.fn(() => null),
+  loadHostCountry: vi.fn(() => Promise.resolve(null)),
+}));
 vi.mock("../lib/supabase", async () => {
   const mod = await import("../test/supabaseMock");
   return { supabase: mod.supabaseMock };
@@ -270,6 +274,7 @@ import { _resetServerTime, observeServerTime } from "../hooks/useServerTime";
 import { selectNextSongDirect } from "../hooks/useSelectNextSong";
 import { peekNextSongDirect } from "../hooks/usePeekNextSong";
 import { useSetlistProgress } from "../hooks/useSetlistProgress";
+import { hostCountry, loadHostCountry } from "../lib/hostCountry";
 import type { ActiveGame, GameRound, SelectSongResponse, Team } from "../lib/types";
 import { ToastProvider } from "../context/ToastContext";
 import {
@@ -3308,6 +3313,24 @@ describe("ManagerConsolePage", () => {
       artist: "A",
     });
     expect(await screen.findByText(/video unavailable/i)).toBeInTheDocument();
+  });
+
+  it("adds the host's country to the error line when it is known", async () => {
+    vi.mocked(hostCountry).mockReturnValue("DE");
+    try {
+      await setupPlayingRound();
+      expect(loadHostCountry).toHaveBeenCalled();
+      act(() => {
+        onErrorHandlers[0]?.(150, "vid1aaaaaaa");
+      });
+      expect(telemetry.log).toHaveBeenCalledWith(
+        "warn",
+        "yt_player_error",
+        expect.objectContaining({ code: "150", youtube_id: "vid1aaaaaaa", country: "DE" }),
+      );
+    } finally {
+      vi.mocked(hostCountry).mockReturnValue(null);
+    }
   });
 
   // YouTube raises 100, 101 or 150 for a video this host's player may not

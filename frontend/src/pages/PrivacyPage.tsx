@@ -46,7 +46,7 @@ const SECTIONS: ReadonlyArray<{ title: string; items: ReadonlyArray<string> }> =
     title: "Usage and errors",
     items: [
       "Anonymous usage events: which screens a visit reached, the website it came from (the site's name only), clicks such as Host a game, how a team joined (QR code, link or typed code) and loading times, with the browser type and language. No names. Kept about 30 days.",
-      "Error reports when something breaks, so it can be fixed.",
+      "Error reports when something breaks, so it can be fixed. When YouTube fails to play a song, the report says which song, which game and the host's country (two letters, no address).",
     ],
   },
   {
