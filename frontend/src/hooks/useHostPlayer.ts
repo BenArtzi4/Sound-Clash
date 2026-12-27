@@ -308,13 +308,15 @@ export function useHostPlayer(
   }
 
   // A load that sat stuck with media loaded (iOS 27.3, see YouTubePlayer's
-  // STUCK_AFTER_MS) was nudged with a pause and a play, by the player's own
-  // check ("auto") or by the host's Retry playback ("tap"); `recovered` is the
-  // start that followed, with how long it took. Together they say how many
-  // starts get stuck and whether the nudge frees them.
+  // STUCK_AFTER_MS) was nudged: `step` "play" is playVideo alone, "pause_play"
+  // a pause and then a play; `trigger` is the player's own check ("auto") or
+  // the host's Retry playback ("tap"). `recovered` is a start within 2 s of
+  // the nudge, with how long it took. Together they say how many starts get
+  // stuck and which step, if any, frees them.
   function handleStartNudge(info: StartNudgeInfo, liveSong: Song | null) {
     const fields: Record<string, string> = {
       phase: info.phase,
+      step: info.step,
       attempt: String(info.attempt),
       trigger: info.trigger,
       game_code: gameCode,

@@ -846,7 +846,8 @@ describe("YouTubePlayer load health", () => {
   });
 
   // iOS 27.3: a load at a start point above 0:00 often sits in BUFFERING with
-  // seconds of media loaded and never plays. A pause and then a play starts it.
+  // seconds of media loaded and never plays. The player nudges it: first a
+  // play alone, then (on a player that has played before) a pause and a play.
   describe("a start stuck with media loaded", () => {
     // 20 s of media ahead of the start point of a 200 s video, never PLAYING.
     function stuck(player: FakeYTPlayer, start = 40, ahead = 20) {
@@ -855,22 +856,32 @@ describe("YouTubePlayer load health", () => {
       player.getCurrentTime.mockReturnValue(start);
       player.getVideoLoadedFraction.mockReturnValue((start + ahead) / 200);
     }
+    // A player that has already played one song on this page.
+    async function mountPlayed(props: Partial<ComponentProps<typeof YouTubePlayer>> = {}) {
+      const mounted = await mount(props);
+      act(() => mounted.ref.current?.loadVideoById("warmVIDEO01", 0));
+      state(1);
+      const { player } = mounted;
+      player.pauseVideo.mockClear();
+      player.playVideo.mockClear();
+      player.loadVideoById.mockClear();
+      return mounted;
+    }
 
-    it("pauses, then plays, a load that sits in BUFFERING with media ahead, and loads nothing again", async () => {
+    it("first plays, with no pause and no reload, a load that sits in BUFFERING with media ahead", async () => {
       const onStartNudge = vi.fn();
       const { ref, player } = await mount({ onStartNudge });
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
       await advance(2999);
-      expect(player.pauseVideo).not.toHaveBeenCalled();
-      await advance(1);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
       expect(player.playVideo).not.toHaveBeenCalled();
-      await advance(250);
+      await advance(1);
       expect(player.playVideo).toHaveBeenCalledTimes(1);
+      expect(player.pauseVideo).not.toHaveBeenCalled();
       expect(player.loadVideoById).toHaveBeenCalledTimes(1);
       expect(onStartNudge).toHaveBeenCalledExactlyOnceWith({
         phase: "nudge",
+        step: "play",
         attempt: 1,
         trigger: "auto",
         msAfterLoad: 3000,
@@ -880,18 +891,159 @@ describe("YouTubePlayer load health", () => {
       });
     });
 
-    it("reports when the nudged load starts, and nudges no more", async () => {
+    it("then pauses and plays, 1.5 s later, on a player that has played before", async () => {
+      const onStartNudge = vi.fn();
+      const { ref, player } = await mountPlayed({ onStartNudge });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(4499);
+      expect(player.pauseVideo).not.toHaveBeenCalled();
+      await advance(1);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+      await advance(250);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
+      expect(player.loadVideoById).toHaveBeenCalledTimes(1);
+      expect(onStartNudge).toHaveBeenLastCalledWith({
+        phase: "nudge",
+        step: "pause_play",
+        attempt: 2,
+        trigger: "auto",
+        msAfterLoad: 4500,
+        aheadSeconds: 20,
+        state: 3,
+        videoId: "liveVIDEO01",
+      });
+    });
+
+    it("leaves the pause to the host's tap on a player that has never played", async () => {
+      const onStartStall = vi.fn();
+      const { ref, player } = await mount({ controls: true, onStartStall });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(10_000);
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+      expect(player.pauseVideo).not.toHaveBeenCalled();
+      expect(onStartStall).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ nudges: 1, retried: false }),
+      );
+      expect(screen.getByRole("button", { name: "Retry playback" })).toBeEnabled();
+    });
+
+    // The first media response of a healthy load holds 17-20 s, and the load
+    // plays right after: media ahead proves a stuck start only once it has
+    // been there for 1.5 s with no start.
+    it("waits until the media has been ahead for 1.5 s with no start", async () => {
+      const { ref, player } = await mount();
+      player.getPlayerState.mockReturnValue(3);
+      player.getDuration.mockReturnValue(200);
+      player.getCurrentTime.mockReturnValue(40);
+      player.getVideoLoadedFraction.mockReturnValue(0);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(2900);
+      stuck(player); // the media lands now
+      await advance(1599);
+      expect(player.playVideo).not.toHaveBeenCalled();
+      await advance(1); // 4.5 s: ahead since the 3.0 s check
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+    });
+
+    it("never nudges a slow but healthy load that plays right after its media arrives", async () => {
+      const onStartNudge = vi.fn();
+      const { ref, player } = await mountPlayed({ onStartNudge });
+      player.getPlayerState.mockReturnValue(3);
+      player.getDuration.mockReturnValue(200);
+      player.getCurrentTime.mockReturnValue(40);
+      player.getVideoLoadedFraction.mockReturnValue(0);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(6900);
+      stuck(player); // 20 s of media in one response, 6.9 s after the load
+      await advance(700);
+      state(1);
+      await advance(20_000);
+      expect(onStartNudge).not.toHaveBeenCalled();
+      expect(player.playVideo).not.toHaveBeenCalled();
+      expect(player.pauseVideo).not.toHaveBeenCalled();
+    });
+
+    it("starts the 1.5 s again when the media ahead drops away in between", async () => {
+      const { ref, player } = await mount();
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(2400);
+      player.getVideoLoadedFraction.mockReturnValue(0.2); // nothing ahead of 40 s
+      await advance(600); // the 2.5 s and 3.0 s checks see none
+      stuck(player);
+      await advance(1900);
+      expect(player.playVideo).not.toHaveBeenCalled();
+      await advance(100); // 5.0 s: ahead since the 3.5 s check
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts 3 s of media ahead as held, and 2.9 s as the network", async () => {
+      const { ref, player } = await mount();
+      stuck(player, 40, 2.9);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(9999);
+      expect(player.playVideo).not.toHaveBeenCalled();
+
+      stuck(player, 40, 3);
+      act(() => ref.current?.loadVideoById("liveVIDEO02", 40));
+      await advance(3000);
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+    });
+
+    it("measures the media from the start point when the player still reports time 0", async () => {
+      const { ref, player } = await mount();
+      stuck(player, 40, 2); // loaded up to 42 s
+      player.getCurrentTime.mockReturnValue(0);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(9999);
+      expect(player.playVideo).not.toHaveBeenCalled();
+    });
+
+    it("nudges an UNSTARTED load with media ahead, but not a paused or a cued one", async () => {
+      const { ref, player } = await mount();
+      stuck(player);
+      player.getPlayerState.mockReturnValue(-1);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(3000);
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+
+      for (const [id, code] of [
+        ["liveVIDEO02", 2],
+        ["liveVIDEO03", 5],
+      ] as const) {
+        player.getPlayerState.mockReturnValue(code);
+        act(() => ref.current?.loadVideoById(id, 40));
+        await advance(9999);
+      }
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+      expect(player.pauseVideo).not.toHaveBeenCalled();
+    });
+
+    it("ignores media that belongs to the video the player had before", async () => {
+      const { ref, player } = await mount();
+      stuck(player);
+      player.getVideoData.mockReturnValue({ video_id: "otherVIDEO99" });
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(9999);
+      expect(player.playVideo).not.toHaveBeenCalled();
+      expect(player.pauseVideo).not.toHaveBeenCalled();
+    });
+
+    it("reports the start that follows a nudge within 2 s, found by the event or by the poll", async () => {
       const onStartNudge = vi.fn();
       const onPlaying = vi.fn();
       const { ref, player } = await mount({ onStartNudge, onPlaying });
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
-      await advance(3250);
-      await advance(150);
+      await advance(3400);
       state(1);
       expect(onPlaying).toHaveBeenCalledTimes(1);
       expect(onStartNudge).toHaveBeenLastCalledWith({
         phase: "recovered",
+        step: "play",
         attempt: 1,
         trigger: "auto",
         msAfterLoad: 3400,
@@ -900,13 +1052,54 @@ describe("YouTubePlayer load health", () => {
       });
       await advance(20_000);
       expect(onStartNudge).toHaveBeenCalledTimes(2);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+
+      // A nudge after the 6 s PLAYING poll ran out starts the poll again.
+      onStartNudge.mockClear();
+      onPlaying.mockClear();
+      player.getPlayerState.mockReturnValue(3);
+      player.getVideoLoadedFraction.mockReturnValue(0);
+      act(() => ref.current?.loadVideoById("liveVIDEO02", 40));
+      await advance(5000);
+      stuck(player); // held from the 5.5 s check: nudged at 7.0 s
+      await advance(2000);
+      expect(onStartNudge).toHaveBeenCalledTimes(1);
+      player.getPlayerState.mockReturnValue(1); // no event: only the poll can see it
+      await advance(250);
+      expect(onPlaying).toHaveBeenCalledExactlyOnceWith("poll");
+      expect(onStartNudge).toHaveBeenLastCalledWith(
+        expect.objectContaining({ phase: "recovered", step: "play", msAfterNudge: 250 }),
+      );
+    });
+
+    it("does not call a start its own when it comes more than 2 s after the nudge", async () => {
+      const onStartNudge = vi.fn();
+      const { ref, player } = await mount({ onStartNudge });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(6000); // nudged at 3.0 s, never played before: no second nudge
+      state(1);
+      expect(onStartNudge).toHaveBeenCalledTimes(1);
+      expect(onStartNudge).toHaveBeenCalledWith(expect.objectContaining({ phase: "nudge" }));
+    });
+
+    it("does not call a start after a buzz its own", async () => {
+      const onStartNudge = vi.fn();
+      const { ref, player } = await mount({ onStartNudge });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(3000);
+      act(() => ref.current?.pause()); // a buzz
+      await advance(500);
+      act(() => ref.current?.play()); // Continue round
+      state(1);
+      expect(onStartNudge).toHaveBeenCalledTimes(1);
     });
 
     it("leaves a slow load alone: little media ahead of the playhead is the network", async () => {
       const onStartNudge = vi.fn();
       const onStartStall = vi.fn();
-      const { ref, player } = await mount({ onStartNudge, onStartStall });
+      const { ref, player } = await mountPlayed({ onStartNudge, onStartStall });
       stuck(player, 40, 2);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
       await advance(10_000);
@@ -925,7 +1118,7 @@ describe("YouTubePlayer load health", () => {
 
     it("never nudges a load with nothing loaded: that one is loaded again at 10 s", async () => {
       const onStartNudge = vi.fn();
-      const { ref, player } = await mount({ onStartNudge });
+      const { ref, player } = await mountPlayed({ onStartNudge });
       player.getPlayerState.mockReturnValue(3);
       player.getDuration.mockReturnValue(200);
       player.getVideoLoadedFraction.mockReturnValue(0);
@@ -933,26 +1126,24 @@ describe("YouTubePlayer load health", () => {
       await advance(10_000);
       expect(onStartNudge).not.toHaveBeenCalled();
       expect(player.pauseVideo).not.toHaveBeenCalled();
+      expect(player.playVideo).not.toHaveBeenCalled();
       expect(player.loadVideoById).toHaveBeenCalledTimes(2);
     });
 
-    it("nudges twice at most, offers Retry playback from the second, and reports both at 10 s", async () => {
+    it("nudges twice at most, offers Retry playback 2.5 s after the first, and reports both at 10 s", async () => {
       const onStartNudge = vi.fn();
       const onStartStall = vi.fn();
-      const { ref, player } = await mount({ controls: true, onStartNudge, onStartStall });
+      const { ref, player } = await mountPlayed({ controls: true, onStartNudge, onStartStall });
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
       await advance(5499);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("button", { name: "Retry playback" })).toBeNull();
       await advance(1);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(2);
       expect(screen.getByRole("button", { name: "Retry playback" })).toBeEnabled();
-      await advance(250);
-      expect(player.playVideo).toHaveBeenCalledTimes(2);
-      await advance(4250);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+      await advance(4500);
       expect(onStartNudge).toHaveBeenCalledTimes(2);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
       expect(onStartStall).toHaveBeenCalledExactlyOnceWith({
         state: 3,
         loadedFraction: 0.3,
@@ -963,96 +1154,172 @@ describe("YouTubePlayer load health", () => {
       });
       expect(player.loadVideoById).toHaveBeenCalledTimes(1);
       await advance(30_000);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
     });
 
-    it("offers the button, and does not nudge again, when the play of a nudge did not take", async () => {
-      const { ref, player } = await mount({ controls: true });
+    // A PLAYING event can already be on its way when the pause goes out. The
+    // play must follow all the same, or the song that has just started stays
+    // paused, and our own pause must not read as the host's.
+    it("sends the play of a pause and play even when the song started by itself in between", async () => {
+      const onEarlyPause = vi.fn();
+      const { ref, player } = await mountPlayed({ controls: true, onEarlyPause });
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
-      await advance(3250);
+      await advance(4500);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+      state(1); // the start that was already on its way
+      state(2); // our pause takes
+      expect(screen.getByRole("button", { name: "Pause the song" })).toBeEnabled();
+      await advance(250);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
+      state(1);
+      await advance(5000);
+      expect(onEarlyPause).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Pause the song" })).toBeEnabled();
+
+      // A pause after that is the host's again.
+      state(2);
+      expect(screen.getByRole("button", { name: "Play the song" })).toBeEnabled();
+    });
+
+    it("shows the song as paused when our pause took and our play did not", async () => {
+      const { ref, player } = await mountPlayed({ controls: true });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(4500);
+      state(1); // it started by itself
+      state(2); // our pause takes, and the play 250 ms later is refused
+      await advance(1199);
+      expect(screen.getByRole("button", { name: "Pause the song" })).toBeEnabled();
+      await advance(1);
+      const play = screen.getByRole("button", { name: "Play the song" });
+      expect(play).toBeEnabled();
+      fireEvent.click(play);
+      expect(player.playVideo).toHaveBeenCalledTimes(3);
+    });
+
+    it("offers Retry playback, and nudges no more, when a pause left a song that never started paused", async () => {
+      const { ref, player } = await mountPlayed({ controls: true });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(4750);
       player.getPlayerState.mockReturnValue(2); // the pause took, the play did not
-      await advance(2250);
+      await advance(750);
       expect(screen.getByRole("button", { name: "Retry playback" })).toBeEnabled();
       await advance(4500);
       expect(player.pauseVideo).toHaveBeenCalledTimes(1);
-      expect(player.playVideo).toHaveBeenCalledTimes(1);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
     });
 
-    it("Retry playback on a stuck load pauses and plays inside the tap; the next tap loads it again", async () => {
+    it("Retry playback on a stuck load pauses and plays inside the tap; if that fails the button is back in 2.5 s and loads the song again", async () => {
       const onStartNudge = vi.fn();
       const onRecoveryTap = vi.fn();
       const { ref, player } = await mount({ controls: true, onStartNudge, onRecoveryTap });
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
       await advance(10_000);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(2);
-      expect(player.playVideo).toHaveBeenCalledTimes(2);
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+      expect(player.pauseVideo).not.toHaveBeenCalled();
 
       const retry = screen.getByRole("button", { name: "Retry playback" });
       fireEvent.click(retry);
       expect(onRecoveryTap).toHaveBeenCalledExactlyOnceWith("stalled");
-      expect(player.pauseVideo).toHaveBeenCalledTimes(3);
-      expect(player.playVideo).toHaveBeenCalledTimes(3);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
       expect(player.loadVideoById).toHaveBeenCalledTimes(1);
       expect(onStartNudge).toHaveBeenLastCalledWith(
-        expect.objectContaining({ phase: "nudge", attempt: 3, trigger: "tap" }),
+        expect.objectContaining({ phase: "nudge", step: "pause_play", attempt: 2, trigger: "tap" }),
       );
       expect(retry).toBeDisabled();
 
-      // Still stuck 10 s later: the second tap loads the song again.
-      await advance(10_000);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(3);
+      await advance(2499);
+      expect(retry).toBeDisabled();
+      await advance(1);
       fireEvent.click(screen.getByRole("button", { name: "Retry playback" }));
       expect(player.loadVideoById).toHaveBeenCalledTimes(2);
       expect(player.loadVideoById).toHaveBeenLastCalledWith({
         videoId: "liveVIDEO01",
         startSeconds: 40,
       });
-      expect(player.pauseVideo).toHaveBeenCalledTimes(3);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
     });
 
     it("Retry playback also starts a song that our own pause left paused", async () => {
-      const { ref, player } = await mount({ controls: true });
+      const { ref, player } = await mountPlayed({ controls: true });
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
-      await advance(3250);
+      await advance(4750);
       player.getPlayerState.mockReturnValue(2);
-      await advance(6750);
+      await advance(5250);
       fireEvent.click(screen.getByRole("button", { name: "Retry playback" }));
-      expect(player.playVideo).toHaveBeenCalledTimes(2);
+      expect(player.playVideo).toHaveBeenCalledTimes(3);
       expect(player.loadVideoById).toHaveBeenCalledTimes(1);
       state(1);
       expect(screen.getByRole("button", { name: "Pause the song" })).toBeEnabled();
     });
 
-    it("does not play over a buzz that lands between the pause and the play of a nudge", async () => {
-      const { ref, player } = await mount();
+    it("Play song after a buzz on a stuck start plays what is loaded, with no reload", async () => {
+      const { ref, player } = await mount({ controls: true });
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
-      await advance(3000);
+      await advance(1000);
+      act(() => ref.current?.pause()); // a buzz, before the song ever played
+      player.getPlayerState.mockReturnValue(2);
+      fireEvent.click(screen.getByRole("button", { name: "Play song" }));
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+      expect(player.loadVideoById).toHaveBeenCalledTimes(1);
+    });
+
+    it("loads the song again on Retry playback after a YouTube error, whatever is loaded", async () => {
+      const { ref, player } = await mount({ controls: true });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      act(() => lastConfig?.events?.onError?.({ data: 5 }));
+      fireEvent.click(screen.getByRole("button", { name: "Retry playback" }));
+      expect(player.loadVideoById).toHaveBeenCalledTimes(2);
+      expect(player.pauseVideo).not.toHaveBeenCalled();
+    });
+
+    it("Play from start loads the song at 0:00, whatever is loaded by then", async () => {
+      const { ref, player } = await mount({ controls: true });
+      player.getPlayerState.mockReturnValue(-1);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 63));
+      await advance(10_000); // nothing loaded: loaded again, and Play from start
+      stuck(player, 63);
+      fireEvent.click(screen.getByRole("button", { name: "Play from start" }));
+      expect(player.loadVideoById).toHaveBeenLastCalledWith({
+        videoId: "liveVIDEO01",
+        startSeconds: 0,
+      });
+      expect(player.pauseVideo).not.toHaveBeenCalled();
+    });
+
+    it("does not play over a buzz that lands between the pause and the play of a nudge", async () => {
+      const { ref, player } = await mountPlayed();
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(4500);
       expect(player.pauseVideo).toHaveBeenCalledTimes(1);
       act(() => ref.current?.pause()); // a buzz
       await advance(30_000);
-      expect(player.playVideo).not.toHaveBeenCalled();
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
       expect(player.pauseVideo).toHaveBeenCalledTimes(2);
     });
 
     it("does not nudge after a stop, a newer load that plays, or a page that was hidden", async () => {
-      const { ref, player } = await mount();
+      const { ref, player } = await mountPlayed();
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
       await advance(1000);
       act(() => ref.current?.stop());
       await advance(10_000);
-      expect(player.pauseVideo).not.toHaveBeenCalled();
 
       act(() => ref.current?.loadVideoById("liveVIDEO02", 40));
       await advance(1000);
       act(() => ref.current?.loadVideoById("liveVIDEO03", 0));
       state(1);
       await advance(10_000);
-      expect(player.pauseVideo).not.toHaveBeenCalled();
 
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO04", 40));
@@ -1060,18 +1327,20 @@ describe("YouTubePlayer load health", () => {
       setVisibility("hidden");
       setVisibility("visible");
       await advance(9000);
+      expect(player.playVideo).not.toHaveBeenCalled();
       expect(player.pauseVideo).not.toHaveBeenCalled();
     });
 
     it("gives each new song its own nudges", async () => {
-      const { ref, player } = await mount();
+      const { ref, player } = await mountPlayed();
       stuck(player);
       act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
       await advance(10_000);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(2);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
       act(() => ref.current?.loadVideoById("liveVIDEO02", 40));
       await advance(3000);
-      expect(player.pauseVideo).toHaveBeenCalledTimes(3);
+      expect(player.playVideo).toHaveBeenCalledTimes(3);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
     });
 
     it("tells the parent the player's state, null before the player is ready", async () => {

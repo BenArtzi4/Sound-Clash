@@ -307,6 +307,7 @@ describe("song signal for the phones and the Display", () => {
       nextRound(h);
       const nudge = {
         phase: "nudge" as const,
+        step: "play" as const,
         attempt: 1,
         trigger: "auto" as const,
         msAfterLoad: 3000,
@@ -317,13 +318,19 @@ describe("song signal for the phones and the Display", () => {
       act(() => h.result.current.handleStartNudge(nudge, null));
       expect(h.traces[0]!.nudged).toHaveBeenCalledTimes(1);
       act(() => void vi.advanceTimersByTime(8000));
-      act(() => h.result.current.handleStartNudge({ ...nudge, attempt: 2, trigger: "tap" }, null));
+      act(() =>
+        h.result.current.handleStartNudge(
+          { ...nudge, step: "pause_play", attempt: 2, trigger: "tap" },
+          null,
+        ),
+      );
       expect(h.traces[0]!.nudged).toHaveBeenCalledTimes(2);
       // The start that followed is logged, not counted as another nudge.
       act(() =>
         h.result.current.handleStartNudge(
           {
             phase: "recovered",
+            step: "pause_play",
             attempt: 2,
             trigger: "tap",
             msAfterLoad: 12_400,
@@ -336,6 +343,7 @@ describe("song signal for the phones and the Display", () => {
       expect(h.traces[0]!.nudged).toHaveBeenCalledTimes(2);
       expect(log).toHaveBeenLastCalledWith("info", "yt_stuck_start", {
         phase: "recovered",
+        step: "pause_play",
         attempt: "2",
         trigger: "tap",
         game_code: "ABCDEF",

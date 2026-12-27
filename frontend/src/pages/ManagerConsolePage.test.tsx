@@ -137,6 +137,7 @@ type EarlyPause = (msAfterStart: number, focus: "player" | "page") => void;
 let onEarlyPauseHandlers: Array<EarlyPause | undefined> = [];
 type StartNudge = (info: {
   phase: "nudge" | "recovered";
+  step: "play" | "pause_play";
   attempt: number;
   trigger: "auto" | "tap";
   msAfterLoad: number;
@@ -3241,6 +3242,7 @@ describe("ManagerConsolePage", () => {
     act(() =>
       onStartNudgeHandlers[0]?.({
         phase: "nudge",
+        step: "pause_play",
         attempt: 1,
         trigger: "auto",
         msAfterLoad: 3000,
@@ -3251,6 +3253,7 @@ describe("ManagerConsolePage", () => {
     );
     expect(telemetry.log).toHaveBeenCalledWith("warn", "yt_stuck_start", {
       phase: "nudge",
+      step: "pause_play",
       attempt: "1",
       trigger: "auto",
       game_code: "ABCDEF",
@@ -3265,6 +3268,7 @@ describe("ManagerConsolePage", () => {
     act(() =>
       onStartNudgeHandlers[0]?.({
         phase: "recovered",
+        step: "pause_play",
         attempt: 1,
         trigger: "auto",
         msAfterLoad: 3400,
@@ -3274,6 +3278,7 @@ describe("ManagerConsolePage", () => {
     );
     expect(telemetry.log).toHaveBeenCalledWith("info", "yt_stuck_start", {
       phase: "recovered",
+      step: "pause_play",
       attempt: "1",
       trigger: "auto",
       game_code: "ABCDEF",
