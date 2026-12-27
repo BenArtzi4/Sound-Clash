@@ -985,8 +985,8 @@
     {
       "id": 18,
       "type": "timeseries",
-      "title": "Realtime disconnects by game_code",
-      "description": "Realtime channel drops (CHANNEL_ERROR / TIMED_OUT). Correlate spikes with the stale-lock repairs panel.",
+      "title": "Problem drops by game_code (page on screen)",
+      "description": "Realtime channel drops while somebody was looking at the page (cause=foreground). Correlate spikes with the stale-lock repairs panel.",
       "datasource": {
         "type": "loki",
         "uid": "grafanacloud-logs"
@@ -1040,7 +1040,7 @@
             "type": "loki",
             "uid": "grafanacloud-logs"
           },
-          "expr": "sum by (context_game_code) (count_over_time({service_name=\"sound-clash-web\", kind=\"log\"} |= \"realtime_disconnect\" | logfmt [$__interval]))",
+          "expr": "sum by (context_game_code) (count_over_time({service_name=\"sound-clash-web\", kind=\"log\"} |= \"realtime_disconnect\" | logfmt | context_cause=\"foreground\" [$__interval]))",
           "queryType": "range",
           "editorMode": "code",
           "legendFormat": "{{context_game_code}}"
@@ -1049,6 +1049,147 @@
     },
     {
       "id": 19,
+      "type": "timeseries",
+      "title": "All Realtime drops by cause",
+      "description": "background and resume are phones that locked their screen or switched apps: expected, not a fault. Lines from before the cause field (December 2026) have an empty cause.",
+      "datasource": {
+        "type": "loki",
+        "uid": "grafanacloud-logs"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "lineWidth": 1,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisPlacement": "auto"
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "grafanacloud-logs"
+          },
+          "expr": "sum by (context_cause) (count_over_time({service_name=\"sound-clash-web\", kind=\"log\"} |= \"realtime_disconnect\" | logfmt [$__interval]))",
+          "queryType": "range",
+          "editorMode": "code",
+          "legendFormat": "{{context_cause}}"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Visible wait for the channel (visible_down_ms)",
+      "description": "Per outage that ended: how long the page was on screen without a Realtime channel. This is the wait a player saw; time in the background does not count. About 1-3 s is the normal rejoin after a phone unlocks.",
+      "datasource": {
+        "type": "loki",
+        "uid": "grafanacloud-logs"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto"
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "grafanacloud-logs"
+          },
+          "expr": "quantile_over_time(0.50, {service_name=\"sound-clash-web\", kind=\"log\"} |= \"realtime_reconnected\" | logfmt | unwrap context_visible_down_ms [$__interval]) by (service_name)",
+          "queryType": "range",
+          "editorMode": "code",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "grafanacloud-logs"
+          },
+          "expr": "quantile_over_time(0.95, {service_name=\"sound-clash-web\", kind=\"log\"} |= \"realtime_reconnected\" | logfmt | unwrap context_visible_down_ms [$__interval]) by (service_name)",
+          "queryType": "range",
+          "editorMode": "code",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "id": 21,
       "type": "logs",
       "title": "Recent stale buzz-lock repairs",
       "description": "Raw #254 repair events with the stale/fresh team pair and the session that healed it.",
@@ -1058,7 +1199,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 40,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -1085,20 +1226,20 @@
       ]
     },
     {
-      "id": 20,
+      "id": 22,
       "type": "row",
       "title": "Web Vitals (Loki, p75 - Core Web Vitals reporting standard)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 56,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 21,
+      "id": 23,
       "type": "timeseries",
       "title": "Core Web Vitals p75 trend (LCP / INP / FCP / TTFB)",
       "description": "Faro's built-in web-vitals, p75 per metric (the Google reporting percentile).",
@@ -1108,7 +1249,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 57,
         "w": 12,
         "h": 8
       },
@@ -1196,7 +1337,7 @@
       ]
     },
     {
-      "id": 22,
+      "id": 24,
       "type": "stat",
       "title": "Web Vitals now (p75, range)",
       "description": "Current p75 per Core Web Vital. Colour thresholds follow Google's good/needs-improvement cutoffs.",
@@ -1206,7 +1347,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 49,
+        "y": 57,
         "w": 12,
         "h": 8
       },
@@ -1396,20 +1537,20 @@
       ]
     },
     {
-      "id": 23,
+      "id": 25,
       "type": "row",
       "title": "Traffic & errors (Loki)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 57,
+        "y": 65,
         "w": 24,
         "h": 1
       },
       "panels": []
     },
     {
-      "id": 24,
+      "id": 26,
       "type": "timeseries",
       "title": "Signal volume by kind",
       "description": "Telemetry throughput split by Faro signal kind (event / log / measurement / exception). A proxy for live activity.",
@@ -1419,7 +1560,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 58,
+        "y": 66,
         "w": 8,
         "h": 8
       },
@@ -1474,7 +1615,7 @@
       ]
     },
     {
-      "id": 25,
+      "id": 27,
       "type": "timeseries",
       "title": "Warnings by type",
       "description": "warn-level logs by message: realtime_disconnect, stale_buzz_lock_resynced, yt_player_error, yt_preload_error, yt_idle_player_error, preload_peek_failed.",
@@ -1484,7 +1625,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 58,
+        "y": 66,
         "w": 8,
         "h": 8
       },
@@ -1539,7 +1680,7 @@
       ]
     },
     {
-      "id": 26,
+      "id": 28,
       "type": "timeseries",
       "title": "Exceptions & errors",
       "description": "Faro exceptions and error-level logs over time.",
@@ -1549,7 +1690,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 58,
+        "y": 66,
         "w": 8,
         "h": 8
       },
@@ -1612,7 +1753,7 @@
       ]
     },
     {
-      "id": 27,
+      "id": 29,
       "type": "logs",
       "title": "Recent warnings & errors",
       "description": "Tail of warn/error logs across the app.",
@@ -1622,7 +1763,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 66,
+        "y": 74,
         "w": 24,
         "h": 8
       },

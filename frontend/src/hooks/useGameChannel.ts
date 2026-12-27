@@ -11,13 +11,14 @@ import type {
 } from "../lib/types";
 import { observeServerTime, serverTimeNow } from "./useServerTime";
 import { log, recordFanout, resolveBuzzE2E, resolveScoreE2E } from "../lib/telemetry";
-import { realtimeErrorReason, trackPageLifecycle } from "../lib/realtimeHealth";
+import { realtimeErrorReason, socketTransport, trackPageLifecycle } from "../lib/realtimeHealth";
 import {
   readSongSignal,
   SONG_SIGNAL_EVENTS,
   type SongSignal,
   type SongSignalEvent,
 } from "../lib/songLoading";
+import { timeoutSignal } from "../lib/timeoutSignal";
 
 export type ChannelStatus = "idle" | "connecting" | "subscribed" | "reconnecting" | "gone";
 
@@ -157,6 +158,21 @@ export const RESUME_WATCH_MS = 60_000;
 // are every 3rd and every 12th tick of this one).
 export const SUSPECT_RESYNC_INTERVAL_MS = 5_000;
 export const SUSPECT_WATCH_MS = 30_000;
+
+// Time limit for one snapshot (its three reads together). They normally take
+// 0.1-0.3 s; on a phone whose network was stuck (December 2026) each one hung
+// for 40-90 s. The slowest snapshot that still succeeded in that week took
+// 10.1 s (a host's rejoin on a poor link), so the limit is twice that: a read
+// that would have arrived must not be thrown away. A snapshot that times out
+// is a failed one, and the next trigger (tick, rejoin, return to the page)
+// reads again. Exported for the tests.
+export const SNAPSHOT_TIMEOUT_MS = 20_000;
+
+// How long the backstop timer waits for its own last snapshot before it reads
+// again. Shorter than the limit above on purpose: the 15 s lock poll must
+// still go out behind a read that hangs, and with it at most two timer reads
+// are in flight at once (the stuck phone had more than 25).
+export const BACKSTOP_WAIT_MS = 10_000;
 
 // Explicit column list for the active_games hydrate — every field the reducer
 // reads, and nothing else. Deliberately NOT `select("*")`: the per-game
@@ -561,6 +577,8 @@ export function useGameChannel(gameCode: string): {
     // (its CLOSED on removal, a late SUBSCRIBED) are ignored.
     type Outage = {
       since: number;
+      // page.visibleMs() at the start, to tell how long a player looked at it.
+      visibleAtStart: number;
       reason: string;
       failures: number;
       attempts: number;
@@ -752,6 +770,7 @@ export function useGameChannel(gameCode: string): {
         log("info", "realtime_reconnected", {
           game_code: gameCode,
           down_ms: String(Date.now() - outage.since),
+          visible_down_ms: String(page.visibleMs() - outage.visibleAtStart),
           how: outage.how,
           attempts: String(outage.attempts),
           failures: String(outage.failures),
@@ -779,13 +798,20 @@ export function useGameChannel(gameCode: string): {
         outage.reason = reason;
       } else {
         drops += 1;
-        outage = { since: Date.now(), reason, failures: 1, attempts: 0, how: "auto" };
+        outage = {
+          since: Date.now(),
+          visibleAtStart: page.visibleMs(),
+          reason,
+          failures: 1,
+          attempts: 0,
+          how: "auto",
+        };
         log("warn", "realtime_disconnect", {
           game_code: gameCode,
           sub_status: subStatus,
           reason,
           channel: "game",
-          ...page.snapshot(),
+          ...page.dropSnapshot(),
           socket: socketState(),
           // For a heartbeat timeout this is the time the page sat on a dead
           // socket: the number the shorter heartbeat is meant to bring down.
@@ -843,6 +869,9 @@ export function useGameChannel(gameCode: string): {
           attempt: String(outage.attempts),
           outage_ms: String(Date.now() - outage.since),
           socket,
+          // For the one phone (game BCQYG7) whose socket stayed away for 73 s
+          // through a connect and two rebuilds, until the player reloaded.
+          ...socketTransport(supabase.realtime),
           channel_state: chState,
           reason: outage.reason,
           online: page.snapshot().online,
@@ -1054,7 +1083,7 @@ export function useGameChannel(gameCode: string): {
               sub_status: subStatus,
               reason: realtimeErrorReason(err, subStatus),
               channel: "buzz",
-              ...page.snapshot(),
+              ...page.dropSnapshot(),
               socket: socketState(),
             });
           }
@@ -1071,9 +1100,14 @@ export function useGameChannel(gameCode: string): {
         });
     }
 
-    async function readGame() {
+    async function readGame(signal: AbortSignal) {
       const query = (columns: string) =>
-        supabase.from("active_games").select(columns).eq("game_code", gameCode).maybeSingle();
+        supabase
+          .from("active_games")
+          .select(columns)
+          .eq("game_code", gameCode)
+          .abortSignal(signal)
+          .maybeSingle();
       let columns = gameColumns;
       let result = await query(columns);
       while (result.error?.code === "42703" && columns !== ACTIVE_GAME_COLUMNS) {
@@ -1112,6 +1146,20 @@ export function useGameChannel(gameCode: string): {
     const tightEveryNthTick = LOCKED_RESYNC_INTERVAL_MS / SUSPECT_RESYNC_INTERVAL_MS;
     const quietEveryNthTick = RESYNC_INTERVAL_MS / SUSPECT_RESYNC_INTERVAL_MS;
     let resyncId: number | null = null;
+    // Is the page still owed a snapshot? True from the start of an
+    // authoritative read until it, or a newer one, is applied. The channel can
+    // be back while the read that brings the missed changes hangs or fails;
+    // the timer then retries every 15 s, not at the quiet 60 s. By request id,
+    // so an older read that lands late does not settle a newer one's debt.
+    let lastOwedId = 0;
+    let lastSettledId = 0;
+    // When the backstop snapshot now in flight started (null: none). On a stuck
+    // network the ticks stacked more than 25 snapshots, so the timer waits for
+    // its own last read, but only for BACKSTOP_WAIT_MS: the last safety net
+    // must not depend on an abort that fires. Only the timer waits; the
+    // rejoin, the return to the page, refresh() and the unlock check always
+    // read at once.
+    let backstopStartedAt: number | null = null;
     function startResync(): void {
       if (resyncId !== null) return;
       let tick = 0;
@@ -1119,12 +1167,15 @@ export function useGameChannel(gameCode: string): {
         if (cancelled) return;
         tick += 1;
         const now = Date.now();
+        if (backstopStartedAt !== null && now - backstopStartedAt < BACKSTOP_WAIT_MS) return;
         const resumedAt = page.resumedAt();
         // Every tick while the socket is suspected dead; every 15 s while
-        // disconnected, holding a lock or just back; every 60 s otherwise.
+        // disconnected, holding a lock, just back or owed a snapshot; every
+        // 60 s otherwise.
         const suspect = suspectUntil > now && !realtimeDisconnected;
         const tight =
           realtimeDisconnected ||
+          lastOwedId > lastSettledId ||
           gameRef.current?.buzzed_team_id != null ||
           (resumedAt > 0 && now - resumedAt < RESUME_WATCH_MS);
         if (
@@ -1132,7 +1183,10 @@ export function useGameChannel(gameCode: string): {
           (tight && tick % tightEveryNthTick === 0) ||
           tick % quietEveryNthTick === 0
         ) {
-          void hydrate({ resync: true });
+          backstopStartedAt = now;
+          void hydrate({ resync: true }).finally(() => {
+            if (backstopStartedAt === now) backstopStartedAt = null;
+          });
         }
       }, SUSPECT_RESYNC_INTERVAL_MS);
     }
@@ -1207,8 +1261,10 @@ export function useGameChannel(gameCode: string): {
     }: { authoritative?: boolean; resync?: boolean; checkUnlock?: boolean } = {}) {
       if (cancelled || goneTornDown) return;
       const requestId = ++hydrateRequestId;
+      if (authoritative) lastOwedId = requestId;
       inFlightHydrates += 1;
       const recoveryPoll = resync && realtimeDisconnected;
+      const { signal, clear } = timeoutSignal(SNAPSHOT_TIMEOUT_MS);
       // One slow table read can hold an older snapshot past a newer poll.
       const ignoreResult = () =>
         cancelled ||
@@ -1217,10 +1273,10 @@ export function useGameChannel(gameCode: string): {
         (recoveryPoll && !realtimeDisconnected);
       try {
         const [gameRes, teamsRes, roundsRes] = await Promise.all([
-          readGame(),
-          supabase.from("game_teams").select("*").eq("game_code", gameCode),
-          supabase.from("game_rounds").select("*").eq("game_code", gameCode),
-        ]);
+          readGame(signal),
+          supabase.from("game_teams").select("*").eq("game_code", gameCode).abortSignal(signal),
+          supabase.from("game_rounds").select("*").eq("game_code", gameCode).abortSignal(signal),
+        ]).finally(clear);
         if (ignoreResult()) return;
         if (authoritative || !hydrated) {
           if (gameRes.error) throw gameRes.error;
@@ -1274,6 +1330,7 @@ export function useGameChannel(gameCode: string): {
               ),
             });
             if (authoritative) {
+              lastSettledId = requestId;
               hydrated = true;
               setError(null);
               for (const action of pending) {

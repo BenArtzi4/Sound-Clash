@@ -19,6 +19,10 @@ interface State {
   // shape PostgREST returns on failure) so tests can exercise a failed
   // snapshot. Cleared by setHydrateError(null) / resetSupabaseMock().
   hydrateError: { message: string; code?: string } | null;
+  // While true, a snapshot read that starts now gets no answer, as on a phone
+  // whose network is stuck. It settles only when its abort signal fires, with
+  // the error postgrest-js returns for a timed-out request.
+  hydrateHangs: boolean;
   rpcResponse: RpcResult;
   // Map of song id -> row served by the game-scoped song RPCs (migration 053):
   // rpc("round_song") resolves one id (the manager-refresh and TV-reveal code
@@ -63,6 +67,7 @@ const state: State = {
   subscribeCallbacks: [],
   hydrate: { game: null, teams: [], rounds: [] },
   hydrateError: null,
+  hydrateHangs: false,
   rpcResponse: { data: [], error: null },
   songsById: {},
   songFetchFailuresRemaining: 0,
@@ -90,6 +95,13 @@ export const realtimeMock = {
   socketState: "open",
   connectionState: vi.fn(() => realtimeMock.socketState),
   connect: vi.fn(),
+  // The phoenix socket behind realtime-js's internal accessor: its transport
+  // object (`conn`, a WebSocket) and whether the last close was a clean one.
+  phoenix: { conn: { readyState: 1 }, closeWasClean: false } as {
+    conn: { readyState: number } | null;
+    closeWasClean: boolean;
+  },
+  socketAdapter: { getSocket: () => realtimeMock.phoenix as unknown },
 };
 
 // postgres_changes bindings go to their table's listeners, broadcast bindings
@@ -121,12 +133,25 @@ function buildSelect(table: TableName) {
       `supabaseMock: the browser must not read "${table}" directly; use the round_song / game_setlist RPCs (migration 053)`,
     );
   }
+  type Result = { data: unknown; error: { message: string; code?: string } | null };
+  let signal: AbortSignal | undefined;
+  const untilAborted = () =>
+    new Promise<Result>((resolve) => {
+      signal?.addEventListener("abort", () =>
+        resolve({ data: null, error: { message: "TimeoutError: signal timed out", code: "" } }),
+      );
+    });
   const builder = {
+    abortSignal: vi.fn((s: AbortSignal) => {
+      signal = s;
+      return builder;
+    }),
     select: vi.fn(() => builder),
     eq: vi.fn(() => builder),
     in: vi.fn(() => builder),
     order: vi.fn(() => builder),
-    maybeSingle: vi.fn(async () => {
+    maybeSingle: vi.fn(async (): Promise<Result> => {
+      if (state.hydrateHangs) return untilAborted();
       if (table === "active_games") {
         if (state.hydrateError) return { data: null, error: state.hydrateError };
         return { data: state.hydrate.game, error: null };
@@ -135,6 +160,7 @@ function buildSelect(table: TableName) {
     }),
     single: vi.fn(async () => ({ data: null, error: null })),
     then<T>(onfulfilled?: (value: { data: unknown; error: unknown }) => T): Promise<T> {
+      if (state.hydrateHangs) return untilAborted().then(onfulfilled as (value: Result) => T);
       const data =
         table === "game_teams"
           ? state.hydrate.teams
@@ -217,6 +243,7 @@ export function resetSupabaseMock(): void {
   state.subscribeCallbacks = [];
   state.hydrate = { game: null, teams: [], rounds: [] };
   state.hydrateError = null;
+  state.hydrateHangs = false;
   state.rpcResponse = { data: [], error: null };
   state.songsById = {};
   state.songFetchFailuresRemaining = 0;
@@ -245,6 +272,7 @@ export function resetSupabaseMock(): void {
   realtimeMock.socketState = "open";
   realtimeMock.connectionState.mockClear();
   realtimeMock.connect.mockClear();
+  realtimeMock.phoenix = { conn: { readyState: 1 }, closeWasClean: false };
 }
 
 /** How many subscribe callbacks the hook has registered (one per channel built). */
@@ -266,6 +294,10 @@ export function setHydrate(data: {
 
 export function setHydrateError(error: { message: string; code?: string } | null): void {
   state.hydrateError = error;
+}
+
+export function setHydrateHangs(hangs: boolean): void {
+  state.hydrateHangs = hangs;
 }
 
 export function setRpcResponse(response: {
