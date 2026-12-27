@@ -66,7 +66,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Changed
 
-- 2026-12-27: **The host's middle button says "Unavailable here" when YouTube will not play a video.** It used to offer Retry playback, which cannot help when a video is removed or blocked in the host's country. The button is off until the next song; Next round moves on as before. The error report now holds the host's country, and the Privacy page says so. (PR #TBD)
+- 2026-12-27: **The host's middle button says "Unavailable here" when YouTube will not play a video.** It used to offer Retry playback, which cannot help when a video is removed or blocked in the host's country. The button is off until the next song; Next round moves on as before. The error report now holds the host's country, and the Privacy page says so. (PR #526)
 - 2026-12-22: The privacy page now says that a weekly encrypted backup of the game summaries and the song queue is kept on GitHub for 90 days per copy. (PR #519)
 - 2026-12-20: **A clearer message when a video cannot play for the host.** When YouTube refuses a video on the host's screen (for example a song that is not available in the host's country), the host console now says "Video unavailable here — pick a different song with Next round." It no longer suggests a retry there, because a retry cannot make such a video play. (#515)
 - 2026-11-28: The Host page's Genres tab no longer shows how many songs a mix holds; it only warns when a mix has no songs or only a few ("Only a few songs in this mix."). (#452)
