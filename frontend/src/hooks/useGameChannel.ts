@@ -813,8 +813,8 @@ export function useGameChannel(gameCode: string): {
           channel: "game",
           ...page.dropSnapshot(),
           socket: socketState(),
-          // For a heartbeat timeout this is the time the page sat on a dead
-          // socket: the number the shorter heartbeat is meant to bring down.
+          // Time since the last game frame: an upper bound for how long the
+          // socket was dead, because a quiet round sends no frames either.
           silent_ms: silentMs(),
           up_ms: subscribedAt === null ? "never" : String(Date.now() - subscribedAt),
           drop: String(drops),

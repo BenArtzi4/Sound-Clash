@@ -323,7 +323,7 @@ panels.append(timeseries(
         ref=ref, legend=legend)
      for ref, q, legend in (("A", "0.50", "p50"), ("B", "0.95", "p95"))],
     gridpos(0, y, 12, 8), LOKI, unit="ms",
-    desc="Per outage that ended: how long the page was on screen without a Realtime channel. This is the wait a player saw; time in the background does not count. About 1-3 s is the normal rejoin after a phone unlocks.",
+    desc="Per outage that ended: how long the page was on screen without a Realtime channel. It starts when the drop is noticed (up to 20 s late for a dead socket); time in the background does not count. About 1-3 s is the normal rejoin after a phone unlocks.",
     legend_table=True))
 panels.append(logs(
     "Recent stale buzz-lock repairs",
