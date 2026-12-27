@@ -177,7 +177,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
-- 2026-12-27: When a page's files failed to load once (a weak connection), the page reloaded itself as it should, but could flash "Something went wrong" on the way. It now keeps the loading screen until the reloaded page is up. The host console no longer reloads by itself at all, so a failed background download can never stop a song; if a file of the console fails to load, it shows the Reload button. (PR #TBD-CSS)
+- 2026-12-27: When a page's files failed to load once (a weak connection), the page reloaded itself as it should, but could flash "Something went wrong" on the way. It now keeps the loading screen until the reloaded page is up. The host console no longer reloads by itself at all, so a failed background download can never stop a song; if a file of the console fails to load, it shows the Reload button. (PR #520)
 - 2026-12-22: On a phone that missed a Next round (a weak connection, a locked screen), pressing BUZZ did nothing for up to a minute. The first press now brings the phone to the current round, so the next press counts. (PR #517)
 - 2026-12-20: The host console could show "Something went wrong" if a team buzzed while the host's player was still starting (for example right after a host reload). The buzz now just waits, and the song is ready, paused, once the player has started. (PR #513)
 - 2026-12-20: A phone that loses the live connection (screen lock, app switch, a weak network) now gets it back by itself and shows the game as it is: the scores, the round and who holds the buzz. Before, a few phones stayed on a slow 15-second refresh for the rest of the game. (PR #509)
