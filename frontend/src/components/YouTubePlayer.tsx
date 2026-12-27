@@ -519,8 +519,8 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
   // its reload.
   const mediaAhead = useCallback((): number => {
     const player = playerRef.current;
-    if (!player || !isCurrentVideo()) return 0;
     try {
+      if (!player || !isCurrentVideo()) return 0;
       const duration = player.getDuration() || 0;
       const loaded = player.getVideoLoadedFraction() || 0;
       if (duration <= 0 || loaded <= 0) return 0;
@@ -539,7 +539,8 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
     if (nudgedAt === 0) return;
     nudgedAtRef.current = 0;
     const now = Date.now();
-    if (now - nudgedAt > NUDGE_CREDIT_MS) return;
+    // A start before the play of a pause and play went out came by itself.
+    if (nudgeTimerRef.current !== null || now - nudgedAt > NUDGE_CREDIT_MS) return;
     onStartNudgeRef.current?.({
       phase: "recovered",
       step: nudgeStepRef.current,

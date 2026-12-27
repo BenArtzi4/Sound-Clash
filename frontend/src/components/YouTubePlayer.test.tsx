@@ -1083,6 +1083,23 @@ describe("YouTubePlayer load health", () => {
       expect(onStartNudge).toHaveBeenCalledWith(expect.objectContaining({ phase: "nudge" }));
     });
 
+    it("does not call a start its own when it comes before the play of a pause and play went out", async () => {
+      const onStartNudge = vi.fn();
+      const { ref, player } = await mountPlayed({ onStartNudge });
+      stuck(player);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      await advance(4500); // the pause; its play goes out at 4.75 s
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+      await advance(100);
+      state(1); // it started by itself
+      await advance(2000);
+      expect(player.playVideo).toHaveBeenCalledTimes(2);
+      expect(onStartNudge).toHaveBeenCalledTimes(2);
+      expect(onStartNudge).not.toHaveBeenCalledWith(
+        expect.objectContaining({ phase: "recovered" }),
+      );
+    });
+
     it("does not call a start after a buzz its own", async () => {
       const onStartNudge = vi.fn();
       const { ref, player } = await mount({ onStartNudge });
@@ -1269,6 +1286,21 @@ describe("YouTubePlayer load health", () => {
       fireEvent.click(screen.getByRole("button", { name: "Play song" }));
       expect(player.playVideo).toHaveBeenCalledTimes(1);
       expect(player.loadVideoById).toHaveBeenCalledTimes(1);
+    });
+
+    it("Play song after blocked autoplay plays what is loaded inside the tap, and the next tap loads the song again", async () => {
+      const { ref, player } = await mount({ controls: true });
+      stuck(player);
+      player.getPlayerState.mockReturnValue(-1);
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      act(() => lastConfig?.events?.onAutoplayBlocked?.());
+      fireEvent.click(screen.getByRole("button", { name: "Play song" }));
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1);
+      expect(player.playVideo).toHaveBeenCalledTimes(1);
+      expect(player.loadVideoById).toHaveBeenCalledTimes(1);
+      await advance(2500); // the browser still refused
+      fireEvent.click(screen.getByRole("button", { name: "Retry playback" }));
+      expect(player.loadVideoById).toHaveBeenCalledTimes(2);
     });
 
     it("Play song loads the song again when the player cannot say how much media is loaded", async () => {
