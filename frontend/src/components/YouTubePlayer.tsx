@@ -514,15 +514,21 @@ export const YouTubePlayer = forwardRef<YouTubePlayerHandle, Props>(function You
 
   // Seconds of media loaded ahead of the current load's playhead, to 0.1 s; 0
   // when the player can't say. getVideoLoadedFraction is the END of the loaded
-  // range as a share of the video, so the start point is taken off.
+  // range as a share of the video, so the start point is taken off. A player
+  // that throws counts as 0 too: this reading must never cost the host's tap
+  // its reload.
   const mediaAhead = useCallback((): number => {
     const player = playerRef.current;
     if (!player || !isCurrentVideo()) return 0;
-    const duration = player.getDuration() || 0;
-    const loaded = player.getVideoLoadedFraction() || 0;
-    if (duration <= 0 || loaded <= 0) return 0;
-    const head = Math.max(player.getCurrentTime() || 0, songStartRef.current);
-    return Math.max(0, Math.round((loaded * duration - head) * 10) / 10);
+    try {
+      const duration = player.getDuration() || 0;
+      const loaded = player.getVideoLoadedFraction() || 0;
+      if (duration <= 0 || loaded <= 0) return 0;
+      const head = Math.max(player.getCurrentTime() || 0, songStartRef.current);
+      return Math.max(0, Math.round((loaded * duration - head) * 10) / 10);
+    } catch {
+      return 0;
+    }
   }, [isCurrentVideo]);
 
   // A load reached PLAYING: note that this player can play, and report the

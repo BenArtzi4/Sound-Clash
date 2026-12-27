@@ -1271,6 +1271,19 @@ describe("YouTubePlayer load health", () => {
       expect(player.loadVideoById).toHaveBeenCalledTimes(1);
     });
 
+    it("Play song loads the song again when the player cannot say how much media is loaded", async () => {
+      const { ref, player } = await mount({ controls: true });
+      stuck(player);
+      player.getDuration.mockImplementation(() => {
+        throw new TypeError("player.getDuration is not a function");
+      });
+      act(() => ref.current?.loadVideoById("liveVIDEO01", 40));
+      act(() => ref.current?.pause());
+      fireEvent.click(screen.getByRole("button", { name: "Play song" }));
+      expect(player.loadVideoById).toHaveBeenCalledTimes(2);
+      expect(player.pauseVideo).toHaveBeenCalledTimes(1); // the buzz, not the tap
+    });
+
     it("loads the song again on Retry playback after a YouTube error, whatever is loaded", async () => {
       const { ref, player } = await mount({ controls: true });
       stuck(player);
