@@ -64,9 +64,9 @@ The same recovery runs when a page's files fail for another reason (a short
 network failure, or the browser cancelling the downloads of a page it is
 leaving): no deploy is needed for it. Two rules since December 2026:
 
-- **One reload per failure.** Vite reports every failed file of a page with its
-  own event (a page has several stylesheets). The first starts the reload; the
-  others are part of the same failure and start nothing for 10 s
+- **One reload per failure.** The first failed file starts the reload; failures
+  of other imports after it (the analytics files, for example) start nothing for
+  10 s
   (`RELOAD_PENDING_MS`). No event is cancelled, because Vite would then render
   the page without its stylesheets. The import rejects instead, and the
   `ErrorBoundary` keeps the loading screen up for that time instead of showing

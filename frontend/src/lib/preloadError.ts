@@ -12,9 +12,10 @@
 // screen mid-party. A short network failure, or the browser cancelling the
 // downloads of a page it is leaving, fails the same way with no deploy at all.
 //
-// Vite dispatches a cancelable `vite:preloadError` event on `window` for every
-// file that failed: one event per stylesheet, then one for the script. We
-// handle the first by reloading: a fresh `index.html` (never cached - see
+// Vite dispatches a cancelable `vite:preloadError` event on `window` for a
+// file that failed. Left uncancelled it ends that import; cancelled, Vite goes
+// on to the next failed file, then the script. We handle the first event by
+// reloading: a fresh `index.html` (never cached - see
 // public/_headers) carries the current hash set, so the retried navigation
 // loads files that exist.
 //
@@ -39,7 +40,8 @@
 //   4. The host console, once open, never reloads by itself (holdAutoReload):
 //      it plays the music.
 // Known limit: Vite asks for a stylesheet once per page load. If a prefetch
-// loses one and its reload hangs, a page opened meanwhile lacks that file.
+// loses one and no reload follows (it hangs, or the budget is spent), a page
+// opened later in that page load lacks the file.
 
 const GUARD_KEY = "sc:chunk-reload-guard";
 // Auto-reload at most once per incident: one reload fetches the fresh
@@ -105,7 +107,7 @@ export function isReloadPending(): boolean {
 }
 
 function handlePreloadError(): void {
-  // The reload has started: this is another file of the same failed page.
+  // The reload has started: another import of the page being replaced failed.
   if (isReloadPending()) return;
   // The page on screen must not be reloaded by us. Leave the event alone: the
   // loader that asked for the file handles its own failure.
