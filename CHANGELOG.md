@@ -177,7 +177,7 @@ This project does not currently cut versioned releases; every change lands direc
 
 ### Fixed
 
-- 2026-12-27: **Songs that YouTube blocks in the host's country are no longer picked.** Some videos cannot play in some countries, and a host there lost the round to "Video unavailable here". The game now knows the host's country and plays such a song only when no other song is left. Hosts in Israel see no change: no song in the catalog is blocked there. The Privacy page says what is stored. (PR #TBD)
+- 2026-12-27: **Songs that YouTube blocks in the host's country are no longer picked.** Some videos cannot play in some countries, and a host there lost the round to "Video unavailable here". The game now knows the host's country and plays such a song only when no other song is left. Hosts in Israel see no change: no song in the catalog is blocked there. The Privacy page says what is stored. (PR #525)
 - 2026-12-22: On a phone that missed a Next round (a weak connection, a locked screen), pressing BUZZ did nothing for up to a minute. The first press now brings the phone to the current round, so the next press counts. (PR #517)
 - 2026-12-20: The host console could show "Something went wrong" if a team buzzed while the host's player was still starting (for example right after a host reload). The buzz now just waits, and the song is ready, paused, once the player has started. (PR #513)
 - 2026-12-20: A phone that loses the live connection (screen lock, app switch, a weak network) now gets it back by itself and shows the game as it is: the scores, the round and who holds the buzz. Before, a few phones stayed on a slow 15-second refresh for the rest of the game. (PR #509)
