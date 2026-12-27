@@ -6,7 +6,7 @@ vi.mock("../lib/supabase", async () => {
   return { supabase: mod.supabaseMock };
 });
 
-import { PROVISIONAL_LOCK_TTL_MS, useBuzzer } from "./useBuzzer";
+import { PROVISIONAL_LOCK_TTL_MS, UNCONFIRMED_LOCK_REFRESH_MS, useBuzzer } from "./useBuzzer";
 import {
   makeActiveGame,
   makeTeam,
@@ -249,7 +249,7 @@ describe("useBuzzer", () => {
   it.each([
     ["won", "team-1"],
     ["lost", "team-2"],
-  ])("does not refresh when buzz_in names the winner (%s)", async (_outcome, winner) => {
+  ])("does not refresh right away when buzz_in names the winner (%s)", async (_outcome, winner) => {
     setRpcResponse({
       data: [{ locked: winner === "team-1", locked_team_id: winner, locked_at: "2026-12-22" }],
       error: null,
@@ -412,5 +412,146 @@ describe("useBuzzer — provisional lock reconciliation (#261)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// buzz_in answered over REST, but the lock's Realtime echo did not come. On a
+// socket that died without closing it never will (production, 24 December
+// 2026: a team that had WON the buzz saw "YOU BUZZED" go back to "BUZZ" after
+// 2.5 s and pressed three times, while the database held its lock). The
+// database is one request away, so the hook asks it before the guess expires.
+describe("useBuzzer - a lock that Realtime does not echo", () => {
+  const won = {
+    data: [{ locked: true, locked_team_id: "team-1", locked_at: "2026-05-05T12:00:00Z" }],
+    error: null,
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads the game once, before the guess expires, and keeps YOU BUZZED from the database", async () => {
+    setRpcResponse(won);
+    const refresh = vi.fn(() => Promise.resolve());
+    const { result, rerender } = renderHook(
+      ({ gs }) => useBuzzer("ABCDEF", "team-1", gs, refresh),
+      { initialProps: { gs: buildState({ buzzedTeamId: null }) } },
+    );
+    await act(async () => {
+      await result.current.buzz();
+    });
+    expect(result.current.lockedByMe).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(UNCONFIRMED_LOCK_REFRESH_MS - 1);
+    });
+    expect(refresh).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // Asked while the guess still shows: the button does not flip in between.
+    expect(UNCONFIRMED_LOCK_REFRESH_MS).toBeLessThan(PROVISIONAL_LOCK_TTL_MS);
+    expect(result.current.lockedByMe).toBe(true);
+
+    // The snapshot brings the lock; it now holds without the guess.
+    rerender({ gs: buildState({ buzzedTeamId: "team-1" }) });
+    act(() => {
+      vi.advanceTimersByTime(PROVISIONAL_LOCK_TTL_MS * 2);
+    });
+    expect(result.current.lockedByMe).toBe(true);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for a lost race too (someone else holds the lock)", async () => {
+    setRpcResponse({
+      data: [{ locked: false, locked_team_id: "team-2", locked_at: "2026-05-05T12:00:00Z" }],
+      error: null,
+    });
+    const refresh = vi.fn(() => Promise.resolve());
+    const state = buildState({ buzzedTeamId: null });
+    const { result } = renderHook(() => useBuzzer("ABCDEF", "team-1", state, refresh));
+    await act(async () => {
+      await result.current.buzz();
+    });
+    act(() => {
+      vi.advanceTimersByTime(UNCONFIRMED_LOCK_REFRESH_MS);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the game when the echo arrives in time", async () => {
+    setRpcResponse(won);
+    const refresh = vi.fn(() => Promise.resolve());
+    const { result, rerender } = renderHook(
+      ({ gs }) => useBuzzer("ABCDEF", "team-1", gs, refresh),
+      { initialProps: { gs: buildState({ buzzedTeamId: null }) } },
+    );
+    await act(async () => {
+      await result.current.buzz();
+    });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    rerender({ gs: buildState({ buzzedTeamId: "team-1" }) });
+    act(() => {
+      vi.advanceTimersByTime(PROVISIONAL_LOCK_TTL_MS * 2);
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("does not read the game when the round moved on first", async () => {
+    setRpcResponse(won);
+    const refresh = vi.fn(() => Promise.resolve());
+    const { result, rerender } = renderHook(
+      ({ gs }) => useBuzzer("ABCDEF", "team-1", gs, refresh),
+      { initialProps: { gs: buildState({ buzzedTeamId: null, roundNumber: 1 }) } },
+    );
+    await act(async () => {
+      await result.current.buzz();
+    });
+    rerender({ gs: buildState({ buzzedTeamId: null, roundNumber: 2 }) });
+    act(() => {
+      vi.advanceTimersByTime(PROVISIONAL_LOCK_TTL_MS * 2);
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("asks on time even when the page hands it a new refresh function on every render", async () => {
+    setRpcResponse(won);
+    const refresh = vi.fn(() => Promise.resolve());
+    const state = buildState({ buzzedTeamId: null });
+    const { result, rerender } = renderHook(() =>
+      useBuzzer("ABCDEF", "team-1", state, () => refresh()),
+    );
+    await act(async () => {
+      await result.current.buzz();
+    });
+    // Re-renders must not restart the wait.
+    for (let elapsed = 0; elapsed < UNCONFIRMED_LOCK_REFRESH_MS; elapsed += 250) {
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      rerender();
+    }
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("still expires the guess when the database shows no lock (#261)", async () => {
+    setRpcResponse(won);
+    const refresh = vi.fn(() => Promise.resolve());
+    const state = buildState({ buzzedTeamId: null });
+    const { result } = renderHook(() => useBuzzer("ABCDEF", "team-1", state, refresh));
+    await act(async () => {
+      await result.current.buzz();
+    });
+    act(() => {
+      vi.advanceTimersByTime(PROVISIONAL_LOCK_TTL_MS);
+    });
+    expect(result.current.isLocked).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
