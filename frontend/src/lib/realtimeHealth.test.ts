@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { realtimeErrorReason, trackPageLifecycle } from "./realtimeHealth";
+import { createClient } from "@supabase/supabase-js";
+import { realtimeErrorReason, socketTransport, trackPageLifecycle } from "./realtimeHealth";
 
 function setHidden(hidden: boolean): void {
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
@@ -75,5 +76,115 @@ describe("trackPageLifecycle", () => {
     page.dispose();
     setHidden(false);
     expect(page.resumedAt()).toBe(0);
+  });
+
+  // Production, December 2026: 97 % of the drops had the page in the
+  // background or just back from it. The log must tell those from a page that
+  // lost its channel while somebody was looking at it.
+  describe("dropSnapshot", () => {
+    it("calls a drop on a page that never left a foreground drop", () => {
+      let t = 1_000;
+      const page = trackPageLifecycle(() => t);
+      t = 90_000;
+      expect(page.dropSnapshot()).toEqual({
+        ...page.snapshot(),
+        cause: "foreground",
+        since_resume_ms: "never",
+      });
+      page.dispose();
+    });
+
+    it("calls a drop on a hidden page a background drop", () => {
+      let t = 1_000;
+      const page = trackPageLifecycle(() => t);
+      setHidden(true);
+      t = 6_000;
+      expect(page.dropSnapshot()).toMatchObject({
+        cause: "background",
+        since_resume_ms: "never",
+        hidden_ms: "5000",
+      });
+      page.dispose();
+    });
+
+    it("still blames the hide when two 10 s heartbeats were needed to notice", () => {
+      let t = 1_000;
+      const page = trackPageLifecycle(() => t);
+      setHidden(true);
+      t = 61_000;
+      setHidden(false);
+      t = 61_050;
+      expect(page.dropSnapshot()).toMatchObject({ cause: "resume", since_resume_ms: "50" });
+      // The latest a heartbeat can report a socket that died in the background.
+      t = 81_000;
+      expect(page.dropSnapshot()).toMatchObject({ cause: "resume", since_resume_ms: "20000" });
+      t = 85_999;
+      expect(page.dropSnapshot().cause).toBe("resume");
+      t = 86_000;
+      expect(page.dropSnapshot()).toMatchObject({ cause: "foreground", since_resume_ms: "25000" });
+      page.dispose();
+    });
+  });
+
+  it("adds up only the time the page was on screen", () => {
+    let t = 1_000;
+    const page = trackPageLifecycle(() => t);
+    t = 3_000;
+    expect(page.visibleMs()).toBe(2_000);
+    setHidden(true);
+    t = 33_000;
+    expect(page.visibleMs()).toBe(2_000);
+    setHidden(false);
+    t = 34_000;
+    expect(page.visibleMs()).toBe(3_000);
+    setHidden(true);
+    t = 40_000;
+    setHidden(false);
+    t = 40_500;
+    expect(page.visibleMs()).toBe(3_500);
+    page.dispose();
+  });
+});
+
+describe("socketTransport", () => {
+  const realtime = (socket: unknown) => ({ socketAdapter: { getSocket: () => socket } });
+
+  it("names the state of the transport object the library still holds", () => {
+    const names = [0, 1, 2, 3, 9].map(
+      (readyState) =>
+        socketTransport(realtime({ conn: { readyState }, closeWasClean: false })).conn,
+    );
+    expect(names).toEqual(["connecting", "open", "closing", "closed", "unknown"]);
+  });
+
+  it("says when there is no transport object, and whether the close was clean", () => {
+    expect(socketTransport(realtime({ conn: null, closeWasClean: true }))).toEqual({
+      conn: "none",
+      clean_close: "true",
+    });
+    expect(socketTransport(realtime({ conn: undefined, closeWasClean: false }))).toEqual({
+      conn: "none",
+      clean_close: "false",
+    });
+  });
+
+  it("answers unknown, and never throws, when the library's internals are not there", () => {
+    const unknown = { conn: "unknown", clean_close: "unknown" };
+    const throwing = {
+      get socketAdapter(): never {
+        throw new Error("gone");
+      },
+    };
+    for (const value of [undefined, null, {}, { socketAdapter: {} }, realtime(null), throwing]) {
+      expect(socketTransport(value)).toEqual(unknown);
+    }
+    // A socket without the two fields is not "no transport": we cannot tell.
+    expect(socketTransport(realtime({}))).toEqual(unknown);
+  });
+
+  // Fails when an upgrade of realtime-js moves the internals this reads.
+  it("can read the installed realtime-js", () => {
+    const client = createClient("http://localhost:54321", "anon-key");
+    expect(socketTransport(client.realtime)).toEqual({ conn: "none", clean_close: "true" });
   });
 });

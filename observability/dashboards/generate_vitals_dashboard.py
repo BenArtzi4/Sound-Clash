@@ -299,13 +299,32 @@ panels.append(timeseries(
     draw="bars", stack=True, legend_table=True))
 y += 8
 panels.append(timeseries(
-    "Realtime disconnects by game_code",
+    "Problem drops by game_code (page on screen)",
     [loki_target(
-        'sum by (context_game_code) (count_over_time(' + LOG + ' |= "realtime_disconnect" | logfmt [$__interval]))',
+        'sum by (context_game_code) (count_over_time(' + LOG + ' |= "realtime_disconnect" | logfmt | context_cause="foreground" [$__interval]))',
         legend="{{context_game_code}}")],
     gridpos(0, y, 12, 8), LOKI, unit="short",
-    desc="Realtime channel drops (CHANNEL_ERROR / TIMED_OUT). Correlate spikes with the stale-lock repairs panel.",
+    desc="Realtime channel drops while somebody was looking at the page (cause=foreground). Correlate spikes with the stale-lock repairs panel.",
     draw="bars", stack=True, legend_table=True))
+panels.append(timeseries(
+    "All Realtime drops by cause",
+    [loki_target(
+        'sum by (context_cause) (count_over_time(' + LOG + ' |= "realtime_disconnect" | logfmt [$__interval]))',
+        legend="{{context_cause}}")],
+    gridpos(12, y, 12, 8), LOKI, unit="short",
+    desc="background and resume are phones that locked their screen or switched apps: expected, not a fault. Lines from before the cause field (December 2026) have an empty cause.",
+    draw="bars", stack=True, legend_table=True))
+y += 8
+panels.append(timeseries(
+    "Visible wait for the channel (visible_down_ms)",
+    # Grouped, or logfmt's labels would give every line its own series.
+    [loki_target(
+        'quantile_over_time(' + q + ', ' + LOG + ' |= "realtime_reconnected" | logfmt | unwrap context_visible_down_ms [$__interval]) by (service_name)',
+        ref=ref, legend=legend)
+     for ref, q, legend in (("A", "0.50", "p50"), ("B", "0.95", "p95"))],
+    gridpos(0, y, 12, 8), LOKI, unit="ms",
+    desc="Per outage that ended: how long the page was on screen without a Realtime channel. It starts when the drop is noticed (up to 20 s late for a dead socket); time in the background does not count. About 1-3 s is the normal rejoin after a phone unlocks.",
+    legend_table=True))
 panels.append(logs(
     "Recent stale buzz-lock repairs",
     [loki_target(
