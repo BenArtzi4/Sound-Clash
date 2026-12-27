@@ -1105,9 +1105,10 @@ export function useGameChannel(gameCode: string): {
     // Periodic catch-up in case a Realtime event was dropped (see comments on
     // RESYNC_INTERVAL_MS / LOCKED_RESYNC_INTERVAL_MS). Idempotent — HYDRATE
     // returns the same state ref when nothing changed, so quiet ticks cost
-    // ~3 REST queries with zero re-renders. One interval at the tight cadence;
-    // it hydrates every tick while disconnected or holding a buzz lock and
-    // every Nth tick otherwise (the 60s quiet cadence).
+    // ~3 REST queries with zero re-renders. One 5 s interval: it hydrates on
+    // every tick while the socket is suspect, every 3rd (15 s) while
+    // disconnected, holding a buzz lock or just back, every 12th (60 s)
+    // otherwise.
     const tightEveryNthTick = LOCKED_RESYNC_INTERVAL_MS / SUSPECT_RESYNC_INTERVAL_MS;
     const quietEveryNthTick = RESYNC_INTERVAL_MS / SUSPECT_RESYNC_INTERVAL_MS;
     let resyncId: number | null = null;

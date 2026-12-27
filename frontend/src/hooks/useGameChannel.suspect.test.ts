@@ -33,6 +33,7 @@ import {
 import {
   fireBroadcast,
   fireGame,
+  fireStatus,
   fireSubscribed,
   fireTeam,
   makeActiveGame,
@@ -166,6 +167,42 @@ describe("useGameChannel - a socket that went silent", () => {
       await vi.advanceTimersByTimeAsync(2 * SUSPECT_RESYNC_INTERVAL_MS - 200);
     });
     expect(snapshots()).toBe(before);
+  });
+
+  it("does not start the watch when any other frame arrives in the confirm wait", async () => {
+    const hook = await mountOpenRound();
+    setHydrate({ game: lockedByUs, teams: [team1], rounds: [round3] });
+    await act(async () => {
+      await hook.result.current.refresh();
+    });
+    // Not the lock's own frame, but a dead socket would not have brought it.
+    act(() => {
+      fireTeam(makePayload("game_teams", "UPDATE", { new: { ...team1, score: 5 } }, TS));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STALE_LOCK_CONFIRM_MS);
+    });
+    const before = snapshots();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * SUSPECT_RESYNC_INTERVAL_MS - 200);
+    });
+    expect(snapshots()).toBe(before);
+  });
+
+  // If Realtime is down for everybody, every page is in a known outage: fast
+  // polls there would triple the REST load at the worst moment.
+  it("keeps the 15 s cadence during a known outage", async () => {
+    const hook = await mountOpenRound();
+    await learnOwnLockOverRestOnly(hook); // the watch is running
+    await act(async () => {
+      await fireStatus("CHANNEL_ERROR", new Error("socket closed: 1006"));
+    });
+    const before = snapshots();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * LOCKED_RESYNC_INTERVAL_MS);
+    });
+    expect(snapshots() - before).toBeLessThanOrEqual(2);
+    expect(snapshots() - before).toBeGreaterThanOrEqual(1);
   });
 
   it("does not start the watch when nothing differed", async () => {
