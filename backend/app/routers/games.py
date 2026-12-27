@@ -39,6 +39,7 @@ the rule again itself. If that save fails, the game row is deleted again.
 from __future__ import annotations
 
 import logging
+import re
 import unicodedata
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -93,6 +94,7 @@ MAX_DEMAND_SONGS = 100
 # raw_line is only shown to whoever reads the demand queue, so a long one is
 # cut to this many characters. The key is never cut.
 MAX_DEMAND_LINE_CHARS = 300
+_COUNTRY_CODE = re.compile("[A-Z]{2}")
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +114,14 @@ def is_test_request(request: Request) -> bool:
         return True
     agent = request.headers.get("user-agent", "")
     return "Headless" in agent or not agent.startswith("Mozilla/")
+
+
+def host_country(request: Request) -> str | None:
+    """The host's country from ``?country=DE``, or None when it is absent or is
+    not two capital letters. It only chooses which songs go last, so a bad
+    value is ignored and never refuses a game."""
+    value = request.query_params.get("country", "")
+    return value if _COUNTRY_CODE.fullmatch(value) else None
 
 
 def _insert_game_blocking(
@@ -149,8 +159,26 @@ def _insert_game_blocking(
     return game
 
 
+def _save_host_country_blocking(client: SupabaseClientLike, code: str, country: str) -> None:
+    """Store the host's country, which the pickers read (migration 067).
+
+    Best effort: with no country every song can be drawn, so a failure is
+    logged and the game goes on.
+    """
+    try:
+        client.table("game_secrets").update({"host_country": country}).eq(
+            "game_code", code
+        ).execute()
+    except Exception as exc:
+        logger.warning("could not save the host country of game %s: %s", code, _error_reason(exc))
+
+
 async def _insert_new_game(
-    client: SupabaseClientLike, genre_ids: list[str], decades: list[int], is_test: bool
+    client: SupabaseClientLike,
+    genre_ids: list[str],
+    decades: list[int],
+    is_test: bool,
+    country: str | None,
 ) -> dict[str, Any]:
     """Insert a game under a fresh code, retrying on a code collision."""
     inserted: dict[str, Any] = {}
@@ -162,6 +190,10 @@ async def _insert_new_game(
         )
 
     await generate_unique_code(insert)
+    if country is not None:
+        await anyio.to_thread.run_sync(
+            _save_host_country_blocking, client, inserted["game_code"], country
+        )
     return inserted
 
 
@@ -527,19 +559,20 @@ def _kick_blocking(client: SupabaseClientLike, code: str, team_id: str) -> None:
 async def create_game(request: Request, body: CreateGameRequest) -> CreateGameResponse:
     client = get_supabase_client()
     is_test = is_test_request(request)
+    country = host_country(request)
     if body.setlist is not None:
-        return await _create_list_game(client, body.setlist.text, is_test)
+        return await _create_list_game(client, body.setlist.text, is_test, country)
     if body.artists is not None:
-        return await _create_artist_game(client, body.artists.names, is_test)
+        return await _create_artist_game(client, body.artists.names, is_test, country)
 
     genre_ids = [str(g) for g in body.selected_genres]
     decades = list(body.selected_decades)
-    inserted = await _insert_new_game(client, genre_ids, decades, is_test)
+    inserted = await _insert_new_game(client, genre_ids, decades, is_test, country)
     return CreateGameResponse.model_validate(inserted)
 
 
 async def _create_list_game(
-    client: SupabaseClientLike, text: str, is_test: bool
+    client: SupabaseClientLike, text: str, is_test: bool, country: str | None
 ) -> CreateGameResponse:
     """Create a game from the host's pasted list (design spec §8).
 
@@ -552,7 +585,7 @@ async def _create_list_game(
     if not match.list_song_ids and not match.fill_song_ids:
         raise SetlistError("setlist_empty", SETLIST_EMPTY_MESSAGE)
 
-    inserted = await _insert_new_game(client, [], [], is_test)
+    inserted = await _insert_new_game(client, [], [], is_test, country)
     code = inserted["game_code"]
     # list_total counts every song line, found or not: the check's lines_total.
     try:
@@ -572,7 +605,7 @@ async def _create_list_game(
 
 
 async def _create_artist_game(
-    client: SupabaseClientLike, names: list[str], is_test: bool
+    client: SupabaseClientLike, names: list[str], is_test: bool, country: str | None
 ) -> CreateGameResponse:
     """Create a game from the artists the host ticked (Pick artists).
 
@@ -587,7 +620,7 @@ async def _create_artist_game(
     if not ready:
         raise SetlistError("artists_not_enough", ARTISTS_NOT_ENOUGH_MESSAGE)
 
-    inserted = await _insert_new_game(client, [], [], is_test)
+    inserted = await _insert_new_game(client, [], [], is_test, country)
     await anyio.to_thread.run_sync(_save_artists_blocking, client, inserted["game_code"], names)
     return CreateGameResponse.model_validate(inserted)
 

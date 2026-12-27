@@ -81,6 +81,8 @@ For new keys, `raw_line` holds the parsed sides joined with ` - ` in input order
 
 Games run for as many rounds as the host wants and end only when the host calls `POST /games/{code}/end`. There is no per-game round limit.
 
+**The host's country (mig 067).** The optional query parameter `country` (`POST /games?country=DE`, an ISO 3166-1 alpha-2 code in capitals) is stored in `game_secrets.host_country`, and the pickers then keep songs whose video is blocked there for last (`rpc-functions.md §3cc`). The create page reads it from Cloudflare's `/cdn-cgi/trace` on our own domain (`frontend/src/lib/hostCountry.ts`, the `loc` line only) and sends it when it has it by the time the host presses Create. A missing or malformed value is ignored, and a failed write is logged: neither refuses the game. It is a query parameter because the request models refuse unknown body fields, so a browser that is one deploy ahead of the server would get a 400. The response does not hold it.
+
 **Test games (mig 051).** The game is flagged as a test (`game_secrets.is_test`, copied to `game_history.is_test`) when the request's `User-Agent` contains `Headless` or doesn't start with `Mozilla/`, or when it sends the optional header `X-Sound-Clash-Test: 1` (allowed by CORS; the create page sends it when opened as `/manager/create?test=1`). The response is the same either way; the flag only keeps test runs out of anything counted from game history.
 
 **Response 201**:

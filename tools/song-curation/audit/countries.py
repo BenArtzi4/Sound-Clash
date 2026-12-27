@@ -23,18 +23,41 @@ Two inputs:
   Metadata fetched before 2026-12-20 has no `countries` list; such songs are
   reported as "not checked" until their file is deleted and fetched again.
 
-usage: python countries.py <songs.json> <meta dir> [--countries IL,US,GB] [--out report.md]
+With `--sql blocks.sql` it also writes the rows the song pickers read
+(video_country_blocks, migration 067): the pickers keep a song that is blocked
+in the host's country for last. The file replaces the rows of the videos it
+checked, removes rows of videos no longer in the catalog and leaves the rest,
+so a scan of a few new songs is fine too. It names catalog videos: never commit
+it. Applying it is a production write and needs the maintainer's OK.
+
+usage: python countries.py <songs.json> <meta dir> [--countries IL,US,GB] [--out report.md] [--sql blocks.sql]
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
 # Where hosts were seen (browser languages in the telemetry) plus the large
 # English-speaking and European markets. Override with --countries.
 DEFAULT_COUNTRIES = ["IL", "US", "GB", "CA", "AU", "IE", "DE", "FR", "NL", "ES", "IT", "SE", "DK", "EE"]
+# Every country YouTube lists (the 249 codes of ISO 3166-1). Written out, so a
+# small batch of songs gets the same answer as a scan of the whole catalog.
+ALL_COUNTRIES = frozenset(
+    """
+    AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR
+    BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ
+    EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW
+    GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY
+    KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV
+    MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY
+    QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG
+    TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM
+    ZW
+    """.split()
+)
 # A song missing only from countries that were not asked about is named in the
 # report when it is available in less than this share of the world.
 NARROW_SHARE = 0.9
@@ -84,6 +107,43 @@ def build(songs: list[dict], metas: dict[str, dict], wanted: list[str]) -> dict:
         if r["state"] == "restricted" and r["available"] == most:
             r["state"] = "ok"
     return {"rows": rows, "most": most}
+
+
+def block_rows(songs: list[dict], metas: dict[str, dict]) -> dict[str, list[str]]:
+    """Every checked video and the countries it is missing from ([] = none).
+
+    A video with no country list, or one that cannot play at all, is left out:
+    nothing is known about its countries, so its old row stays.
+    """
+    rows = {}
+    for s in songs:
+        video, meta = s["youtube_id"], metas.get(s["youtube_id"])
+        if classify(meta, [])["state"] in ("unchecked", "broken"):
+            continue
+        rows[video] = sorted(ALL_COUNTRIES - set(meta["countries"]))
+    return rows
+
+
+def render_sql(rows: dict[str, list[str]]) -> str:
+    """The SQL file for `rows` (see the module text). Rerunning it is safe."""
+    for video in rows:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+            raise SystemExit(f"not a video id: {video!r}")
+    checked = ",".join(sorted(rows))
+    values = [f"  ('{v}', '{{{','.join(missing)}}}')" for v, missing in sorted(rows.items()) if missing]
+    out = [
+        "-- video_country_blocks (migration 067), written by countries.py --sql.",
+        f"-- {len(rows)} videos checked, {len(values)} missing from at least one country.",
+        "BEGIN;",
+        f"DELETE FROM video_country_blocks WHERE youtube_id::text = ANY ('{{{checked}}}'::text[]);",
+    ]
+    if values:
+        out.append("INSERT INTO video_country_blocks (youtube_id, blocked_in) VALUES")
+        out.append(",\n".join(values) + ";")
+    out.append("DELETE FROM video_country_blocks b")
+    out.append(" WHERE NOT EXISTS (SELECT 1 FROM songs s WHERE s.youtube_id = b.youtube_id);")
+    out.append("COMMIT;")
+    return "\n".join(out) + "\n"
 
 
 def songs(n: int, one: str = "", many: str = "") -> str:
@@ -148,6 +208,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("meta", type=Path, help="folder of watch-page metadata from requests/ytproxy.py")
     parser.add_argument("--countries", default=",".join(DEFAULT_COUNTRIES), help="ISO codes, comma separated")
     parser.add_argument("--out", type=Path, default=Path("countries.md"), help="report file (Markdown)")
+    parser.add_argument("--sql", type=Path, help="also write the video_country_blocks rows as SQL")
     args = parser.parse_args(argv)
     wanted = [c.strip().upper() for c in args.countries.split(",") if c.strip()]
     songs = load_songs(args.songs)
@@ -158,6 +219,8 @@ def main(argv: list[str]) -> int:
             metas[s["youtube_id"]] = json.loads(p.read_text(encoding="utf-8"))
     result = build(songs, metas, wanted)
     args.out.write_text(render(result, wanted), encoding="utf-8", newline="\n")
+    if args.sql:
+        args.sql.write_text(render_sql(block_rows(songs, metas)), encoding="utf-8", newline="\n")
     counts: dict[str, int] = {}
     for r in result["rows"]:
         counts[r["state"]] = counts.get(r["state"], 0) + 1

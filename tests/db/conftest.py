@@ -48,13 +48,15 @@ ANON_LOGIN_PASSWORD = "anon_login_test_pw"  # noqa: S105 - throwaway local test 
 # The game_history* tables are durable and have NO FK to active_games, so the
 # CASCADE that clears the ephemeral tables does not reach them -- list them
 # explicitly or archived rows leak across tests. artist_aliases and
-# song_demand (migration 061), artist_whole_names (migration 062) and
-# rejected_songs (migration 063) are durable with no FK at all, likewise.
+# song_demand (migration 061), artist_whole_names (migration 062),
+# rejected_songs (migration 063) and video_country_blocks (migration 067) are
+# durable with no FK at all, likewise.
 ALL_TABLES = (
     "artist_aliases",
     "song_demand",
     "artist_whole_names",
     "rejected_songs",
+    "video_country_blocks",
     "game_history_songs",
     "game_history_teams",
     "game_history",

@@ -1,6 +1,6 @@
 # Sound Clash: Data Model
 
-The schema for Postgres on Supabase. Eighteen tables in three groups: a **durable song catalog** (`songs`, `genres`, `song_genres`, plus the custom setlist support tables `artist_aliases` and `song_demand`, mig 061, the Pick artists table `artist_whole_names`, mig 062, and the curation table `rejected_songs`, mig 063), **ephemeral per-game state** (`active_games`, `game_secrets`, `game_teams`, `team_secrets`, `game_rounds`, `game_round_attempts`, and the custom setlist pool `game_setlists` / `game_song_pool`, mig 060) that cascade-deletes ~4h after game creation, and a **durable game-history archive** (`game_history`, `game_history_teams`, `game_history_songs`, mig 033) snapshotted at game end and never pruned.
+The schema for Postgres on Supabase. Nineteen tables in three groups: a **durable song catalog** (`songs`, `genres`, `song_genres`, plus the custom setlist support tables `artist_aliases` and `song_demand`, mig 061, the Pick artists table `artist_whole_names`, mig 062, the curation table `rejected_songs`, mig 063, and the country blocks `video_country_blocks`, mig 067), **ephemeral per-game state** (`active_games`, `game_secrets`, `game_teams`, `team_secrets`, `game_rounds`, `game_round_attempts`, and the custom setlist pool `game_setlists` / `game_song_pool`, mig 060) that cascade-deletes ~4h after game creation, and a **durable game-history archive** (`game_history`, `game_history_teams`, `game_history_songs`, mig 033) snapshotted at game end and never pruned.
 
 For PL/pgSQL function bodies that mutate this schema, see **`rpc-functions.md`**.
 For RLS policies and access matrix, see **`security-rls.md`**.
@@ -28,9 +28,10 @@ artist_aliases (PK: alias): artist_key is a value in songs.artist_keys (no FK; m
 song_demand (PK: line_key): standalone (mig 061)
 artist_whole_names (PK: name): a whole songs.artist credit, cleaned (no FK; mig 062)
 rejected_songs (PK: artist, title): standalone (mig 063)
+video_country_blocks (PK: youtube_id): matches songs.youtube_id (no FK; mig 067)
 ```
 
-**Durable** (never auto-deleted): `songs`, `genres`, `song_genres`, the operator-only `artist_aliases` / `song_demand` (mig 061), `artist_whole_names` (mig 062), and `rejected_songs` (mig 063). Only `genres` is anon-readable; the browser gets songs through game-scoped RPCs (mig 053, 054).
+**Durable** (never auto-deleted): `songs`, `genres`, `song_genres`, the operator-only `artist_aliases` / `song_demand` (mig 061), `artist_whole_names` (mig 062), `rejected_songs` (mig 063), and `video_country_blocks` (mig 067). Only `genres` is anon-readable; the browser gets songs through game-scoped RPCs (mig 053, 054).
 **Ephemeral** (deleted 4h after `started_at`): `active_games`, `game_teams`, `game_rounds`, and the tables that cascade from them (`game_secrets`, `team_secrets`, `game_round_attempts`, `game_setlists`, `game_song_pool`). Pruned by pg_cron.
 **Durable game history** (never pruned; mig 033): `game_history`, `game_history_teams`, `game_history_songs` — an end-of-game snapshot written by `archive_game()` so a finished game survives the 4h sweep. Operator-only (no `anon` read). Indefinite retention (incl. team names) is a **consciously accepted** tradeoff — the strings are pseudonyms and the archive is operator-only; see `security-rls.md` §4 (T5.4).
 
@@ -143,7 +144,8 @@ CREATE TABLE active_games (
 CREATE TABLE game_secrets (
   game_code     text PRIMARY KEY REFERENCES active_games(game_code) ON DELETE CASCADE,
   manager_token uuid NOT NULL DEFAULT gen_random_uuid(),
-  is_test       boolean NOT NULL DEFAULT false  -- mig 051: created by a harness or a marked check
+  is_test       boolean NOT NULL DEFAULT false,  -- mig 051: created by a harness or a marked check
+  host_country  text CHECK (host_country ~ '^[A-Z]{2}$')  -- mig 067: NULL = not known
 );
 
 CREATE TABLE game_teams (
@@ -408,6 +410,10 @@ Migration 011 had `buzz_in` mirror the winning team onto `game_rounds.buzzed_tea
 
 Migration 051. True for a game created by one of our own test runs, so durable history (and anything counted from it) holds real play only. `POST /games` sets it when the request's `User-Agent` contains `Headless` or doesn't start with `Mozilla/` (harnesses: headless Chromium, Node `fetch`, curl, httpx), or when it carries `X-Sound-Clash-Test: 1` (the create page sends it when opened with `?test=1`, for a check in a real browser). The service role holds a **column-level** `UPDATE (is_test)` grant on `game_secrets`, nothing else, so it still cannot rewrite `manager_token`. `archive_game` copies the flag into `game_history.is_test`; `mark_game_test(code[, started_at])` (service role) flags one that slipped through. Rows archived before 051 default to `false` and are not backfilled: a **real game** for any count is `NOT is_test AND team_count >= 2 AND round_count >= 5`, counted from the day 051 shipped.
 
+### `game_secrets.host_country`
+
+Migration 067. The host's country as two capital letters, from `POST /games?country=` (`api-contracts.md §2.2`), or NULL when it is not known. The pickers read it to keep songs that are blocked there for last (`rpc-functions.md §3cc`). It is not on `active_games`, which every player can read, it is deleted with the game, and it is not copied to `game_history`.
+
 ### `game_secrets.manager_token`
 
 Per-game uuid, the host's credential. **Lives in `game_secrets`, not `active_games`** (migration 034): `active_games` is anon-readable and in the `supabase_realtime` publication, so a token stored there was fanned out to every subscribed player over the WebSocket and returned by the anon `select *` hydrate — any player who knew the 6-char code could hijack the game. `game_secrets` has no anon read policy, no base grant, and is **not** in the publication, so anon can never see it.
@@ -469,6 +475,12 @@ See `rpc-functions.md` §3m-§3q.
 ### `rejected_songs`
 
 Migration 063 starts this durable, operator-only table empty. Each row stores an explicit curation rejection by artist and title, with the time it was recorded. The exact artist/title pair is the primary key. The table is independent of games, catalog songs, and demand entries. See the [curation workflow](../tools/song-curation/README.md#recording-and-finding-rejections) for recording and looking up a rejection.
+
+### `video_country_blocks`
+
+Migration 067. One row per video that YouTube does not offer everywhere: `blocked_in` is the array of countries it is missing from (ISO 3166-1 alpha-2), `checked_at` when that was read. A video with no row has no known restriction. The table is keyed by the video and not by the song, so a song that gets another `youtube_id` (admin page, CSV import, SQL) is no longer held back by the old video's list, and no edit has to clear anything.
+
+Operator-only, like `artist_aliases`: RLS on with no policy, base privileges revoked, not in the Realtime publication, `service_role` granted explicitly. **The rows are private catalog data** and are never committed to git. They are written by hand from a scan of the watch pages (`tools/song-curation/audit/countries.py --sql`, see its [README](../tools/song-curation/audit/README.md)); the weekly dead-video scan cannot see countries, because oEmbed answers 200 for a blocked video. They are not in the weekly backup: a scan writes them all again, and an empty table only means that no song is held back.
 
 ## 5. Row-Level Security (summary)
 
@@ -562,7 +574,8 @@ db/migrations/
 ├── 063_rejected_songs.sql      -- durable, initially empty curation rejections
 ├── 064_round_bound_buzz.sql    -- round UUID in the atomic claim; keeps the older overload during rollout
 ├── 065_serialize_game_finish.sql -- bonus, game end and archive sweep share the verdict and advance lock
-└── 066_atomic_catalog_edits.sql -- save_catalog_song() writes a song and its genres together
+├── 066_atomic_catalog_edits.sql -- save_catalog_song() writes a song and its genres together
+└── 067_skip_country_blocked_songs.sql -- video_country_blocks + game_secrets.host_country; the pickers keep songs blocked in the host's country for last
 ```
 
 All migrations are written to be idempotent: `CREATE TABLE IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`, `DROP POLICY IF EXISTS … ; CREATE POLICY …`. Re-running them is safe.
@@ -583,6 +596,7 @@ At expected scale (100–1000 games/mo):
 - `artist_aliases` (mig 061): a few spellings per catalog artist, so hundreds to a few thousand rows; ~100 bytes each. Static between catalog uploads.
 - `song_demand` (mig 061): one row per distinct missing line, ~150 bytes each. It accumulates like `game_history*` (below), but a repeated request only raises a count.
 - `artist_whole_names` (mig 062): one row per reviewed credit that is one artist; at most a few hundred rows (only credits that `song_artist_keys` cuts can need one); ~80 bytes each. Static between catalog uploads.
+- `video_country_blocks` (mig 067): one row per restricted video, about a quarter of the catalog; ~100 KB in all.
 
 **Total live size**: ~5 MB. Free tier is 500 MB. Headroom is enormous.
 
