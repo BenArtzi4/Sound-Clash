@@ -17,6 +17,16 @@ import type { BuzzResult, GameState } from "../lib/types";
 // fake timers by exactly one TTL.
 export const PROVISIONAL_LOCK_TTL_MS = 2500;
 
+// How long the hook waits for that echo before it asks the database itself.
+// A normal echo takes 150-900 ms, so on a healthy phone this never fires. When
+// it does, Realtime is late or its socket is dead, and the answer is one REST
+// read away: the snapshot puts the real lock into the game state, so a team
+// that won keeps "YOU BUZZED" instead of seeing the button go back to "BUZZ"
+// while the database still holds its lock (production, 24 December 2026: that
+// team pressed three times). It must stay well under the TTL above, so the
+// answer lands while the guess still shows.
+export const UNCONFIRMED_LOCK_REFRESH_MS = 1500;
+
 export function useBuzzer(
   gameCode: string,
   teamId: string,
@@ -63,12 +73,26 @@ export function useBuzzer(
     setProvisionalLock(null);
   }, [gameCode, isPlaying, realtimeLock, roundId]);
 
-  // If both the lock and release were missed (#261), the provisional lock
-  // expires so the button re-arms even without an authoritative change.
+  // The page may hand over a new `refresh` on every render; the wait below must
+  // not restart for that.
+  const refreshRef = useRef(refresh);
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+
+  // A guess that Realtime has not confirmed. First ask the database
+  // (UNCONFIRMED_LOCK_REFRESH_MS): if the lock is really held, the snapshot
+  // makes it authoritative and the effect above drops the guess. If both the
+  // lock and its release were missed (#261), the snapshot shows no lock, and
+  // the guess expires so the button re-arms.
   useEffect(() => {
     if (provisionalLock === null) return;
-    const timer = window.setTimeout(() => setProvisionalLock(null), PROVISIONAL_LOCK_TTL_MS);
-    return () => window.clearTimeout(timer);
+    const ask = window.setTimeout(() => void refreshRef.current?.(), UNCONFIRMED_LOCK_REFRESH_MS);
+    const expire = window.setTimeout(() => setProvisionalLock(null), PROVISIONAL_LOCK_TTL_MS);
+    return () => {
+      window.clearTimeout(ask);
+      window.clearTimeout(expire);
+    };
   }, [provisionalLock]);
 
   const buzz = useCallback(async () => {
