@@ -30,13 +30,16 @@
 //   2. When `sessionStorage` is unavailable (private mode / disabled), the
 //      budget can't survive the reload, so we do NOT auto-reload at all and
 //      defer to the ErrorBoundary button.
-//   3. ONE reload per failure. The events for the other files of the same page
-//      arrive in the same tick, after the reload has started. They are part of
-//      the failure the reload is already fixing, so they are cancelled too
-//      (see RELOAD_PENDING_MS), and the ErrorBoundary waits instead of showing
-//      the crash screen (isReloadPending).
-//   4. The host console never reloads by itself (holdAutoReload): it plays the
-//      music.
+//   3. ONE reload per failure, and the events are never cancelled. Cancelling
+//      a stylesheet's event tells Vite to go on without it: the page then
+//      rendered unstyled until the reload landed, or for good if it never did.
+//      Left alone, the import rejects, the ErrorBoundary sees that a reload is
+//      under way (isReloadPending) and keeps the loading screen up. So an
+//      import that nobody awaits needs its own catch.
+//   4. The host console, once open, never reloads by itself (holdAutoReload):
+//      it plays the music.
+// Known limit: Vite asks for a stylesheet once per page load. If a prefetch
+// loses one and its reload hangs, a page opened meanwhile lacks that file.
 
 const GUARD_KEY = "sc:chunk-reload-guard";
 // Auto-reload at most once per incident: one reload fetches the fresh
@@ -101,13 +104,9 @@ export function isReloadPending(): boolean {
   return reloadStartedAt !== null && Date.now() - reloadStartedAt < RELOAD_PENDING_MS;
 }
 
-function handlePreloadError(event: Event): void {
+function handlePreloadError(): void {
   // The reload has started: this is another file of the same failed page.
-  // Cancel it so Vite does not throw it at the ErrorBoundary meanwhile.
-  if (isReloadPending()) {
-    event.preventDefault();
-    return;
-  }
+  if (isReloadPending()) return;
   // The page on screen must not be reloaded by us. Leave the event alone: the
   // loader that asked for the file handles its own failure.
   if (reloadHolds > 0) return;
@@ -128,9 +127,8 @@ function handlePreloadError(event: Event): void {
   // Couldn't persist the spent budget -> don't reload (a reload we can't record
   // could loop).
   if (!writeGuard({ n: count + 1, at: now })) return;
-  // We own recovery for this event: preventDefault() so Vite doesn't ALSO
-  // rethrow it as an uncaught error while the reload is in flight.
-  event.preventDefault();
+  // No preventDefault() (rule 3): Vite rejects the import and the
+  // ErrorBoundary shows the loading screen until the new page is up.
   reloadStartedAt = now;
   window.location.reload();
 }

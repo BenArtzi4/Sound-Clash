@@ -305,7 +305,8 @@ export function ManagerCreateGamePage() {
   // is idle, so their tabs open with no wait; a failed fetch must not reload
   // the page. Only the code: Pick artists' names are read when it opens.
   useEffect(() => {
-    void import("./ManagerConsolePage");
+    // A failure reloads the page (lib/preloadError); nobody awaits this import.
+    import("./ManagerConsolePage").catch(() => undefined);
     return whenIdle(() => {
       void prefetchQuietly(loadSetlistPanel);
       void prefetchQuietly(loadArtistTab);

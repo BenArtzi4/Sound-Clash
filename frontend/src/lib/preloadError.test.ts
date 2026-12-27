@@ -61,10 +61,11 @@ afterEach(() => {
 });
 
 describe("preloadError handler", () => {
-  it("reloads once, records the budget, and cancels the event on the first error", () => {
+  it("reloads once, records the budget, and does not cancel the first error", () => {
     const event = firePreloadError();
     expect(reloadMock).toHaveBeenCalledTimes(1);
-    expect(event.defaultPrevented).toBe(true);
+    // Cancelled, Vite would load the page without its stylesheet.
+    expect(event.defaultPrevented).toBe(false);
     expect(readGuard()).toEqual({ n: 1, at: T0 });
   });
 
@@ -85,17 +86,17 @@ describe("preloadError handler", () => {
   // Vite reports every failed file of a page with its own event, one after the
   // other in the same tick (a page has several stylesheets). The first event
   // starts the reload. The files after it belong to the same failure: before,
-  // the second one found the budget spent and was thrown to the ErrorBoundary,
-  // which flashed the crash screen and reported to Sentry during the reload
+  // the second one reached an ErrorBoundary that knew nothing of the reload,
+  // so it flashed the crash screen and reported to Sentry during it
   // (SOUND-CLASH-FRONTEND-3, 2026-12-26: "Unable to preload CSS ...
   // ConfirmDialog", the second stylesheet of the host console).
   it("handles every failed file of one page load with a single reload", () => {
     const first = firePreloadError(); // Skeleton.css
     const second = firePreloadError(); // ConfirmDialog.css, same tick
     const third = firePreloadError();
-    expect(first.defaultPrevented).toBe(true);
-    expect(second.defaultPrevented).toBe(true);
-    expect(third.defaultPrevented).toBe(true);
+    expect(first.defaultPrevented).toBe(false);
+    expect(second.defaultPrevented).toBe(false);
+    expect(third.defaultPrevented).toBe(false);
     expect(reloadMock).toHaveBeenCalledTimes(1);
     expect(readGuard()).toEqual({ n: 1, at: T0 });
   });

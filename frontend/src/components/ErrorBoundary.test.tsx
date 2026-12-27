@@ -98,7 +98,7 @@ describe("ErrorBoundary", () => {
 
   // A page whose file failed to load is already being reloaded by
   // lib/preloadError. The render error that the same failure causes (a second
-  // stylesheet, or a script that came back empty) must not flash the crash
+  // stylesheet, or its script) must not flash the crash
   // screen or go to Sentry in the moment before the new page arrives.
   describe("while an automatic reload is under way", () => {
     it("keeps the loading screen up and reports nothing", () => {

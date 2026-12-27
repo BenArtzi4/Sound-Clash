@@ -21,9 +21,8 @@ type State = { hasError: boolean; waitingForReload: boolean };
 // current content-hashes.
 //
 // One case is not a crash: the preloadError handler has ALREADY started its
-// reload, and the same failed page load throws here a moment later (Vite
-// reports each failed stylesheet separately, and a cancelled script import
-// comes back empty). The new page is on its way, so the boundary keeps the
+// reload, and the import of the page whose file failed rejects here a moment
+// later. The new page is on its way, so the boundary keeps the
 // loading screen up and reports nothing. If the page is still here after
 // RELOAD_PENDING_MS the reload did not happen: then it is a real crash, shown
 // and reported as usual.
