@@ -138,6 +138,8 @@ describe("useGameChannel - a dropped Realtime connection", () => {
           reason: "socket closed: 1006",
           channel: "game",
           silent_ms: expect.stringMatching(/^(never|[0-9]+)$/),
+          cause: "foreground",
+          since_resume_ms: "never",
           visibility: "visible",
           online: "true",
           socket: "open",
@@ -209,9 +211,60 @@ describe("useGameChannel - a dropped Realtime connection", () => {
     });
   });
 
+  it("logs how long the player looked at a page without a channel", async () => {
+    await mountSubscribed();
+    await act(async () => {
+      await fireStatus("CHANNEL_ERROR", new Error("socket closed: 1006"));
+      await vi.advanceTimersByTimeAsync(2_000);
+      setHidden(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      setHidden(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await fireSubscribed();
+    });
+    const line = logs("realtime_reconnected")[0]![2] as Record<string, string>;
+    expect(Number(line.down_ms)).toBeGreaterThanOrEqual(33_000);
+    // 2 s before the phone was locked and 1 s after; the 30 s between do not count.
+    expect(Number(line.visible_down_ms)).toBeGreaterThanOrEqual(3_000);
+    expect(Number(line.visible_down_ms)).toBeLessThan(6_000);
+  });
+
+  it("blames the background for a dead socket the heartbeat finds 20 s after the return", async () => {
+    await mountSubscribed();
+    await act(async () => {
+      setHidden(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      setHidden(false);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await fireStatus("CHANNEL_ERROR", new Error("heartbeat timeout"));
+    });
+    const drop = logs("realtime_disconnect")[0]![2] as Record<string, string>;
+    expect(drop).toMatchObject({ cause: "resume", visibility: "visible", hidden_ms: "0" });
+    expect(Number(drop.since_resume_ms)).toBeGreaterThanOrEqual(20_000);
+  });
+
+  it("says what kind of drop it was when only the buzz channel fails", async () => {
+    setHydrate({ game: { ...before, buzz_revision: 1 }, teams: [team1, team2], rounds: [round2] });
+    renderHook(() => useGameChannel("ABCDEF"));
+    await act(async () => {
+      await fireSubscribed();
+    });
+    await waitFor(() => expect(buzzChannelsBuilt()).toBe(1));
+    act(() => {
+      const buzzCallback = channelMock.subscribe.mock.calls[1]![0] as (s: string) => void;
+      buzzCallback("CHANNEL_ERROR");
+    });
+    expect(logs("realtime_disconnect")[0]![2]).toMatchObject({
+      channel: "buzz",
+      cause: "foreground",
+      since_resume_ms: "never",
+    });
+  });
+
   it("reopens the socket itself when the library leaves it closed", async () => {
     await mountSubscribed();
     realtimeMock.socketState = "closed";
+    realtimeMock.phoenix = { conn: { readyState: 3 }, closeWasClean: true };
     channelMock.state = "errored";
     await act(async () => {
       await fireStatus("CHANNEL_ERROR", new Error("socket closed: 1000"));
@@ -226,6 +279,8 @@ describe("useGameChannel - a dropped Realtime connection", () => {
       action: "connect",
       attempt: "1",
       socket: "closed",
+      conn: "closed",
+      clean_close: "true",
       channel_state: "errored",
     });
 
@@ -320,6 +375,7 @@ describe("useGameChannel - a dropped Realtime connection", () => {
     });
     const drop = logs("realtime_disconnect")[0]![2] as Record<string, string>;
     expect(drop.visibility).toBe("hidden");
+    expect(drop.cause).toBe("background");
     expect(Number(drop.hidden_ms)).toBeGreaterThanOrEqual(40_000);
 
     await act(async () => {
