@@ -39,7 +39,8 @@ export function JoinTeamPage() {
   // to /team/:code after a successful join is instant (React.lazy in App.tsx
   // requests the same chunk — Vite dedupes it).
   useEffect(() => {
-    void import("./TeamGameplayPage");
+    // A failure reloads the page (lib/preloadError); nobody awaits this import.
+    import("./TeamGameplayPage").catch(() => undefined);
   }, []);
 
   // Adopt a #rt= rejoin token once: resolve it to the exact team (same id,
