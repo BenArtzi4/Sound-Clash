@@ -47,13 +47,13 @@ const SECTIONS: ReadonlyArray<{ title: string; items: ReadonlyArray<string> }> =
     title: "Usage and errors",
     items: [
       "Anonymous usage events: which screens a visit reached, the website it came from (the site's name only), clicks such as Host a game, how a team joined (QR code, link or typed code) and loading times, with the browser type and language. No names. Kept about 30 days.",
-      "Error reports when something breaks, so it can be fixed.",
+      "Error reports when something breaks, so it can be fixed. When YouTube fails to play a song, the report says which song, which game and the host's country (two letters, no address).",
     ],
   },
   {
     title: "Services that handle this data",
     items: [
-      "Supabase (the game database, in the EU), Render (the game server), Cloudflare (hosting, plus visitor totals by country and referring site), Grafana Cloud (the usage events), Sentry (error reports), GitHub (a weekly encrypted backup of the game summaries and the song queue, each copy kept for 90 days).",
+      "Supabase (the game database, in the EU), Render (the game server), Cloudflare (hosting, plus visitor totals by country and referring site), Grafana Cloud (the usage events and the reports of songs that fail to play), Sentry (error reports), GitHub (a weekly encrypted backup of the game summaries and the song queue, each copy kept for 90 days).",
       "YouTube, which plays the songs (see the next section).",
       "No data is sold or shared for advertising.",
     ],

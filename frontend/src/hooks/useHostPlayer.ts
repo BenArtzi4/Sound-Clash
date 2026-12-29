@@ -7,8 +7,10 @@ import type {
 import { useToast } from "../context/useToast";
 import { peekNextSongDirect, type PeekedSong } from "./usePeekNextSong";
 import type { SongSignalEvent } from "../lib/songLoading";
+import { hostCountry, loadHostCountry } from "../lib/hostCountry";
 import { log, startSongStart, type SongPickPath, type SongStartHandle } from "../lib/telemetry";
 import type { GameState, Song } from "../lib/types";
+import { UNPLAYABLE_CODES } from "../lib/youtubeErrors";
 
 // The host console's one YouTube player: the next-song peek (`peek_next_song`,
 // mig 029/038), the song-start telemetry span, and the player's error and
@@ -74,15 +76,6 @@ interface StartStallInfo {
 // its meaning ("no_bytes (unknown)").
 export const NO_BYTES_CODE = "no_bytes";
 
-// YouTube error codes that mean this video cannot play in this host's player,
-// whatever the host does: 100 (removed or private), 101 and 150 (the owner
-// refuses playback on other sites, the video does not exist, or it is not
-// available in the host's country: a video that plays everywhere else raises
-// 150 there). No retry fixes them, so the toast sends the host to Next round
-// only. 2 and 5 can be a one-off player fault, so they keep the retry advice,
-// as does any code not listed.
-export const UNPLAYABLE_CODES: ReadonlySet<number> = new Set([100, 101, 150]);
-
 interface PlayerReadyHandle {
   ready: boolean;
   setReady: () => void;
@@ -115,8 +108,9 @@ function songFields(
 // yt_preload_error for a load that loaded nothing): the catalog song and a
 // watch URL, so the weekly dead-video scan can list real in-game failures by
 // name. `candidates` are the songs the player could have been playing; only
-// the one whose youtube_id is the failed video is named, never a guess. Empty
-// fields are omitted.
+// the one whose youtube_id is the failed video is named, never a guess.
+// `country` is the host's, because a video can be blocked in one country and
+// play in the next. Empty fields are omitted.
 export function failedVideoContext(
   gameCode: string,
   code: number | string,
@@ -132,6 +126,7 @@ export function failedVideoContext(
     song_id: song?.id ?? "",
     title: song?.title ?? "",
     artist: song?.artist ?? "",
+    country: hostCountry() ?? "",
   };
   return Object.fromEntries(Object.entries(context).filter(([, v]) => v !== ""));
 }
@@ -147,6 +142,11 @@ export function useHostPlayer(
 
   const playerRef = useRef<YouTubePlayerHandle | null>(null);
   const livePlayer = (): YouTubePlayerHandle | null => playerRef.current;
+
+  // Read before any error needs it (failedVideoContext).
+  useEffect(() => {
+    void loadHostCountry();
+  }, []);
 
   // The song peek_next_song says comes next (or null). Set after a successful
   // peek; consumed (and cleared) when Next round loads it. `peekInFlightRef`

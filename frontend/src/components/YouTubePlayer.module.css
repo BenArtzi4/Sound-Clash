@@ -118,6 +118,15 @@
   cursor: default;
 }
 
+/* "Unavailable here": off, but it is a message, so it stays readable, and as
+   wide as its longer word needs (the other labels fit the round button). */
+.transportToggle.transportRefused {
+  width: min-content;
+  padding: 0 12px;
+  opacity: 1;
+  color: var(--text-muted);
+}
+
 @media (hover: hover) {
   .transportBtn:not(:disabled):hover {
     background: var(--surface);
@@ -213,6 +222,10 @@
   .transportToggle {
     width: 52px;
     height: 52px;
+  }
+  .transportToggle.transportRefused {
+    padding: 0 6px;
+    font-size: 0.62rem;
   }
   /* Under the rail, inside the frame's height. */
   .seekFlash {
