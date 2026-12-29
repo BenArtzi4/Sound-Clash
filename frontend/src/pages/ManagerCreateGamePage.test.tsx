@@ -21,6 +21,7 @@ vi.mock("../lib/preloadError", async (importOriginal) => {
   return { ...actual, prefetchQuietly: vi.fn(actual.prefetchQuietly) };
 });
 
+vi.mock("../lib/hostCountry", () => ({ loadHostCountry: vi.fn(() => Promise.resolve(null)) }));
 vi.mock("../lib/api", () => ({
   ApiError: class ApiError extends Error {
     code: string;
@@ -55,6 +56,7 @@ import {
 import { ToastProvider } from "../context/ToastContext";
 import { fetchArtistPickStatus, loadPickableArtists } from "../lib/artists";
 import { trackArtistGameCreated, trackSetlistGameCreated } from "../lib/funnel";
+import { loadHostCountry } from "../lib/hostCountry";
 import { getManagerToken } from "../lib/managerToken";
 import { prefetchQuietly } from "../lib/preloadError";
 import type {
@@ -222,6 +224,13 @@ describe("ManagerCreateGamePage", () => {
     fireEvent.click(screen.getByRole("button", { name: /create game/i }));
     await waitFor(() => expect(createGame).toHaveBeenCalled());
     expect(vi.mocked(createGame).mock.calls[0]?.[1]).toEqual({ testRun: true });
+  });
+
+  it("reads the host's country when it opens, so Create has it", async () => {
+    vi.mocked(listGenres).mockResolvedValueOnce([]);
+    vi.mocked(loadHostCountry).mockClear();
+    renderPage();
+    await waitFor(() => expect(loadHostCountry).toHaveBeenCalledTimes(1));
   });
 
   it("creates the game, stores the manager token, and navigates", async () => {

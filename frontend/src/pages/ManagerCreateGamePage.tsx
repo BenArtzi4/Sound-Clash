@@ -33,6 +33,7 @@ import {
 } from "../lib/api";
 import { loadPickableArtists } from "../lib/artists";
 import { trackArtistGameCreated, trackGameCreated, trackSetlistGameCreated } from "../lib/funnel";
+import { loadHostCountry } from "../lib/hostCountry";
 import { setManagerToken } from "../lib/managerToken";
 import { prefetchQuietly, whenIdle } from "../lib/preloadError";
 import { countSongsInMix, describeMix, type MixTone } from "../lib/songPool";
@@ -305,6 +306,7 @@ export function ManagerCreateGamePage() {
   // is idle, so their tabs open with no wait; a failed fetch must not reload
   // the page. Only the code: Pick artists' names are read when it opens.
   useEffect(() => {
+    void loadHostCountry();
     // A failure reloads the page (lib/preloadError); nobody awaits this import.
     import("./ManagerConsolePage").catch(() => undefined);
     return whenIdle(() => {

@@ -56,6 +56,7 @@ After a successful **End game**, the console removes the manager token and keeps
 | `song_demand` *(mig 061)*         | ❌ (operator-only; written through `record_song_demand`) | ❌ | ❌ | ❌ |
 | `artist_whole_names` *(mig 062)*  | ❌ (operator-only; **private catalog data**; read through `list_pickable_artists`) | ❌ | ❌ | ❌ |
 | `rejected_songs` *(mig 063)*      | ❌ (operator-only curation records) | ❌ | ❌ | ❌ |
+| `video_country_blocks` *(mig 067)* | ❌ (operator-only; **private catalog data**; read by the pickers) | ❌ | ❌ | ❌ |
 | `game_history` *(mig 033)*        | ❌ (operator-only) | ❌ | ❌ | ❌ |
 | `game_history_teams` *(mig 033)*  | ❌ (operator-only) | ❌ | ❌ | ❌ |
 | `game_history_songs` *(mig 033)*  | ❌ (operator-only) | ❌ | ❌ | ❌ |
@@ -67,6 +68,8 @@ After a successful **End game**, the console removes the manager token and keeps
 **Custom setlist support tables (`artist_aliases`, `song_demand`, mig 061).** Both are durable and operator-only. `artist_aliases` names the catalog's artists, so its rows are private catalog data (never committed to git, uploaded like songs; they are in the encrypted weekly catalog backup, `.github/workflows/catalog-backup.yml`, as `song_demand` is); `song_demand` holds the list lines hosts asked for that the catalog lacks, for the maintainer. Both have RLS on with **no policy**, every base privilege revoked from `anon` and `authenticated` (a direct read or insert is `42501 permission denied`), and neither is in the `supabase_realtime` publication. As for the pool tables, `service_role` is granted `SELECT`, `INSERT`, `UPDATE`, `DELETE` on both explicitly (as migrations 030 and 033 do; a no-op on hosted Supabase); here it matters, because the backend's list matcher reads `artist_aliases` through PostgREST. Players only ever see the matcher's result, never these rows directly; since migration 062, `list_pickable_artists` returns each pickable artist's spellings. `record_song_demand` is the one writer of `song_demand` from the app; it is service-role only, because it takes no token and anon could flood the queue.
 
 **Pick artists (`artist_whole_names`, mig 062).** `artist_whole_names` lists the catalog credits that are one artist although they hold a separator, so its rows are private catalog data, like `artist_aliases`: never committed to git, rebuilt from the git-ignored review batch and uploaded like songs. They are **not yet** in the encrypted weekly catalog backup (`.github/workflows/catalog-backup.yml`); adding them is a follow-up the maintainer approves, and until then a lost table is rebuilt from the batch. The table has RLS on with **no policy**, every base privilege revoked from `anon` and `authenticated` (a direct read or write is `42501 permission denied`), no foreign key, and it is not in the `supabase_realtime` publication; `service_role` is granted `SELECT`, `INSERT`, `UPDATE`, `DELETE` explicitly (as for the 061 tables). The browser reaches the artists only through two read-only `SECURITY DEFINER` functions that take no token: `list_pickable_artists()` returns each artist's key, most common spelling, kind (`film`, `he`, `en`) and other spellings, and `artist_pick_status(p_keys)` returns `ready`, a level from 0 to `levels`, `levels` and `min_artists` (the numbers come from `artist_game_rule`). **Neither answer holds a song count, song title, song id, video id or start time** (`tests/db/test_pick_artists.py` pins both column lists); a caller who tries many choices can still work out rough song counts from `ready` and the levels, and that is accepted (§4, accepted design tradeoffs). `pickable_credits` (it returns song ids), `artist_game_rule` and the pool writer `save_game_artists` are service-role only.
+
+**Country blocks (`video_country_blocks`, `game_secrets.host_country`, mig 067).** The table lists catalog videos, so it has the posture of `artist_aliases`: RLS on with no policy, nothing for `anon` or `authenticated`, outside the Realtime publication, rows never committed. The host's country is personal data in a small way, so it sits in `game_secrets` and not on `active_games`, only the two letters are stored (Cloudflare's trace answer also holds the visitor's IP address, which the browser code does not read), and it is deleted with the game. The create request carries it in its address, so the server's access log and trace hold it until they expire (the Privacy page says so). The client can send any country; the only effect is which songs its own game plays last.
 
 **Catalog curation rejections (`rejected_songs`, mig 063).** RLS is enabled with no policies. `PUBLIC`, `anon`, and `authenticated` have no table privileges. `service_role` has explicit `SELECT`, `INSERT`, `UPDATE`, and `DELETE` grants. The table is outside the `supabase_realtime` publication.
 
@@ -224,6 +227,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 ALTER TABLE artist_whole_names ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON artist_whole_names FROM anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON artist_whole_names TO service_role;
+
+-- Country blocks (mig 067): the same posture; read inside the pickers.
+ALTER TABLE video_country_blocks ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON video_country_blocks FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON video_country_blocks TO service_role;
+GRANT UPDATE (host_country) ON game_secrets TO service_role;
 ```
 
 ### Function grants

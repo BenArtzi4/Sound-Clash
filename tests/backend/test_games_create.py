@@ -176,6 +176,57 @@ async def test_flag_does_not_change_the_response(client, db) -> None:
     assert "is_test" not in resp.json()
 
 
+# --- The host's country (migration 067) --------------------------------------
+
+
+async def _create_and_read_country(client, db, query: str, body: dict | None = None) -> str | None:
+    if body is None:
+        body = {"selected_genres": [str((await fetch_genre_ids(db, slugs=["rock"]))[0])]}
+    resp = await client.post(f"/games{query}", json=body)
+    assert resp.status_code == 201, resp.text
+    assert "country" not in resp.text
+    return await db.fetchval(
+        "SELECT host_country FROM game_secrets WHERE game_code = $1", resp.json()["game_code"]
+    )
+
+
+async def test_country_is_saved_with_the_game(client, db) -> None:
+    assert await _create_and_read_country(client, db, "?country=DE") == "DE"
+
+
+@pytest.mark.parametrize("query", ["", "?country=", "?country=de", "?country=DEU", "?country=1.2"])
+async def test_a_missing_or_bad_country_never_refuses_a_game(client, db, query: str) -> None:
+    assert await _create_and_read_country(client, db, query) is None
+
+
+async def test_country_failure_does_not_fail_the_create(
+    client, db, fake_supabase, monkeypatch, caplog
+) -> None:
+    """For example a backend deployed before migration 067 is applied."""
+    real_table = fake_supabase.table
+
+    def table(name: str):
+        query = real_table(name)
+        if name == "game_secrets":
+
+            def update(values):
+                raise RuntimeError("column host_country does not exist")
+
+            query.update = update
+        return query
+
+    monkeypatch.setattr(fake_supabase, "table", table)
+    genres = await fetch_genre_ids(db, slugs=["rock"])
+    with caplog.at_level(logging.WARNING):
+        resp = await client.post(
+            "/games?country=DE",
+            json={"selected_genres": [str(genres[0])]},
+            headers={"User-Agent": PHONE_UA},
+        )
+    assert resp.status_code == 201, resp.text
+    assert "could not save the host country" in caplog.text
+
+
 # --- A game from a pasted song list (custom setlists, phase 1 Task 7) --------
 #
 # The server repeats the check's match and saves the result as the game's song
@@ -521,6 +572,12 @@ async def test_every_listed_song_gone_after_the_cache_is_a_400_and_removes_the_g
     rechecked = await client.post("/setlists/check", json={"text": text})
     assert rechecked.status_code == 200, rechecked.text
     assert rechecked.json()["pool_size"] == 0
+
+
+async def test_list_game_saves_the_country(client, db) -> None:
+    await _seed_setlist_catalog(db)
+    body = {"setlist": {"text": "Velvet Comet - Paper Lanterns"}}
+    assert await _create_and_read_country(client, db, "?country=FR", body) == "FR"
 
 
 async def test_failed_pool_save_removes_the_game(client, db, fake_supabase, monkeypatch) -> None:
@@ -1201,6 +1258,12 @@ def test_a_400_character_artist_key_is_accepted_by_the_model() -> None:
 
     assert body.artists is not None
     assert body.artists.names == [key]
+
+
+async def test_artist_game_saves_the_country(client, db) -> None:
+    await _seed_artist_catalog(db)
+    body = {"artists": {"names": list(READY_ARTISTS)}}
+    assert await _create_and_read_country(client, db, "?country=FR", body) == "FR"
 
 
 async def test_200_artist_names_are_accepted(client, db) -> None:

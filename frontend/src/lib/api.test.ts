@@ -21,8 +21,11 @@ import {
   rejoinTeam,
   updateSong,
 } from "./api";
+import { hostCountry } from "./hostCountry";
 import type { SongWritePayload } from "./types";
 import { rejectOnAbort, removeAbortSignalTimeout } from "../test/oldEngine";
+
+vi.mock("./hostCountry", () => ({ hostCountry: vi.fn(() => null) }));
 
 // listGenres reads genres straight from Supabase (no Render cold start), so we
 // mock the supabase client's `from("genres").select(...).order(...)` chain.
@@ -220,6 +223,21 @@ describe("api - public routes", () => {
       ];
     expect(header(0)).toBe("1");
     expect(header(1)).toBeUndefined();
+  });
+
+  it("createGame sends the host's country in the address, and nothing when it is not known", async () => {
+    const paths = () =>
+      fetchMock.mock.calls.map(
+        (c) => new URL(c[0] as string).pathname + new URL(c[0] as string).search,
+      );
+    const body = { selected_genres: ["g1"], selected_decades: [] };
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(201, {})));
+    await createGame(body);
+    vi.mocked(hostCountry).mockReturnValueOnce("DE");
+    await createGame(body);
+    expect(paths()).toEqual(["/games", "/games?country=DE"]);
+    const [, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual(body);
   });
 
   it("createGame is unauthenticated and returns the manager token", async () => {

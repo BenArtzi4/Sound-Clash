@@ -17,8 +17,8 @@ CATALOG = ("genres", "songs", "song_genres")
 SETLIST = ("artist_aliases", "song_demand")
 WHOLE_NAMES = ("artist_whole_names",)
 HISTORY = ("rejected_songs", "game_history", "game_history_teams", "game_history_songs")
-# Swept with the game, so never backed up. A new table must join this set or
-# the backup workflow and restore.sql.
+# Swept with the game, so never backed up. A new table must join this set,
+# REBUILT, or the backup workflow and restore.sql.
 EPHEMERAL = {
     "active_games",
     "game_round_attempts",
@@ -29,11 +29,15 @@ EPHEMERAL = {
     "game_teams",
     "team_secrets",
 }
+# Durable but not backed up: a scan of YouTube writes every row again
+# (tools/song-curation/audit/countries.py --sql), and until then an empty
+# table only means that no song is held back.
+REBUILT = {"video_country_blocks"}
 
 
 async def test_backup_covers_every_durable_table(db: asyncpg.Connection) -> None:
     rows = await db.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-    durable = {row["tablename"] for row in rows} - EPHEMERAL
+    durable = {row["tablename"] for row in rows} - EPHEMERAL - REBUILT
     workflow = WORKFLOW.read_text(encoding="utf-8")
     listed = re.search(r"<<'TABLES'\n(.*?)\n\s*TABLES\n", workflow, re.DOTALL)
     assert listed is not None

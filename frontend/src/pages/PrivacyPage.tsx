@@ -24,6 +24,7 @@ const SECTIONS: ReadonlyArray<{ title: string; items: ReadonlyArray<string> }> =
     title: "While you play",
     items: [
       "A game keeps its code, the team names you type, the scores and the songs that played. Everyone in that game can see the team names, so use a nickname, not a full name.",
+      "The host's country (two letters, no address) is kept with the live game, so songs that YouTube blocks there are not picked. Players cannot see it. It is deleted with the game; our server's technical logs hold it for a few weeks.",
       "The live game is deleted 4 to 5 hours after it was created (longer only if the host extends it).",
       "A short summary of each game that played at least one round (team names, final scores, the songs and the genres chosen) is kept so the game can be improved. Only the maintainer can read it.",
     ],
@@ -117,7 +118,7 @@ export function PrivacyPage() {
             Write to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> with any question, or
             to have a game's data removed sooner.
           </p>
-          <p className={styles.updated}>Updated 22 December 2026.</p>
+          <p className={styles.updated}>Updated 27 December 2026.</p>
         </section>
 
         <div className={styles.backRow}>

@@ -1,4 +1,5 @@
 import { env } from "./env";
+import { hostCountry } from "./hostCountry";
 import { supabase } from "./supabase";
 import { tracedFetch } from "./telemetry";
 import { timeoutSignal } from "./timeoutSignal";
@@ -258,7 +259,11 @@ export function createGame(
   body: CreateGameBody,
   opts: { testRun?: boolean } = {},
 ): Promise<CreateGameResponse> {
-  return request("POST", "/games", { body, timeoutMs: 45000, testRun: opts.testRun });
+  // In the address and not in the body: the server refuses a body field it does
+  // not know, and it can be a deploy behind the browser (docs/api-contracts.md).
+  const country = hostCountry();
+  const path = country ? `/games?country=${country}` : "/games";
+  return request("POST", path, { body, timeoutMs: 45000, testRun: opts.testRun });
 }
 
 // Match a pasted list against the catalog before the game is created (section

@@ -378,6 +378,7 @@ SET search_path = public;
 
 Behavior:
 - **Eligible** `(genre, song)` pairs: the song belongs to a selected genre, has not been played in this game (`game_rounds`), passes the decade filter, and has `unavailable_at IS NULL`. A multi-genre song appears once per selected genre it is in.
+- **Blocked in the host's country (migration 067).** When `game_secrets.host_country` is known, a song whose video has that country in `video_country_blocks.blocked_in` is eligible only when no other song is left. A genre with nothing but blocked songs left counts as used up. So the rule never empties a pool or ends a game, and a wrong country or an old list delays a song and does not remove it. With no country (NULL) nothing is held back. The host's explicit song choice (§3c) is not filtered.
 - **Balance.** Genres accumulate one unit per played song bearing that tag. Songs tagged `israeli-cover` add two units toward that genre. The picker evaluates the spread after the candidate across every matching tag and every genre with eligible songs left. It admits candidates within a two-unit spread, or within the best reachable spread when none meet that target. A game already in balance can skip the per-song check if every candidate fits.
 - **Genre draw.** The picker draws one genre with an allowed song. Covers and genres credited on the previous round each receive half weight. The factors multiply when both apply.
 - **Song draw.** Within the chosen genre, it first prefers songs whose artists were absent from the past eight rounds. If none meet that preference, it uses the least recent artist tier. Tied songs are drawn with weight `1 / (1 + plays)^2` based on their most-played credited artist. An artist holding at least half the genre's remaining pool is weighted as unplayed.
@@ -622,6 +623,7 @@ SET search_path = public;
 Behavior:
 - **Candidates:** the game's `game_song_pool` songs that were not played in this game (`game_rounds`) and have `unavailable_at IS NULL`.
 - **Tier:** only the lowest tier that still has a candidate. The host's list (tier 1) plays out before any same-artist song (tier 2).
+- **Blocked in the host's country (migration 067):** the rule of §3cc, for My own list and Pick artists alike. The order is tier 1, tier 2, then the blocked songs of tier 1 and of tier 2. A song the host typed waits too: its video cannot play there, and drawing it would cost a round.
 - **Song draw:** `pick_next_song`'s steps (migration 056), over that tier's songs: `artist_history` from the played rounds, `spacing` (rounds since one of the song's artists was heard, capped at 9) and `plays`, the songs with the best spacing (`rank() = 1`), then the weighted draw `1 / (1 + plays)^2`. There is no genre balance, and no `artist_left` / `genre_left` step: `plays` is used as it is.
 - **Spacing is a preference, not a filter.** When every song left is by an artist heard just now (a list by one artist), they all rank first and the list still plays to the last song.
 - Not anon-callable (it takes no manager token): `REVOKE EXECUTE ... FROM PUBLIC, anon, authenticated`, `GRANT ... TO service_role`. The two SECURITY DEFINER callers run it as their owner.
@@ -649,7 +651,7 @@ SET search_path = public;
 Behavior:
 - The game lookup and token check of `peek_next_song`: `game_not_found` (`P0002`), then `manager_token_required` (`28000`). An ended game is not refused: the function only reads.
 - **Zero rows** for a game with no `game_setlists` row (a normal genre game), so the console shows nothing.
-- "Left" means what `pick_next_pool_song` could still pick: not played in this game and `unavailable_at IS NULL`.
+- "Left" means what `pick_next_pool_song` could still pick: not played in this game, `unavailable_at IS NULL`, and not blocked in the host's country (migration 067). The blocked songs still play at the very end, when both counts are 0.
 - Read-only, no writes.
 
 ### Idempotency

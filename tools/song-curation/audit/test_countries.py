@@ -11,6 +11,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 import countries  # noqa: E402
 
@@ -117,3 +119,33 @@ def test_the_command_reads_a_supabase_dump_and_writes_the_report(tmp_path, capsy
     assert code == 0
     assert "US (in 1 of 1)" in out.read_text(encoding="utf-8")
     assert "'blocked': 1" in capsys.readouterr().out
+
+
+def test_block_rows_hold_every_missing_country_of_the_checked_videos():
+    everywhere = sorted(countries.ALL_COUNTRIES)
+    rows = countries.block_rows(
+        [song(1), song(2), song(3), song(4)],
+        {
+            "video000001": meta(everywhere),
+            "video000002": meta([c for c in everywhere if c not in ("DE", "AT")]),
+            "video000003": meta(None),
+            "video000004": meta(everywhere, status="ERROR"),
+        },
+    )
+    assert len(everywhere) == 249
+    # 3 and 4 are not known, so they are not in the file and keep their rows.
+    assert rows == {"video000001": [], "video000002": ["AT", "DE"]}
+
+
+def test_sql_replaces_the_checked_videos_only():
+    sql = countries.render_sql({"video000001": [], "video000002": ["AT", "DE"]})
+    assert "ANY ('{video000001,video000002}'::text[])" in sql
+    assert "('video000002', '{AT,DE}');" in sql
+    assert "('video000001'" not in sql
+    assert sql.count("BEGIN;") == sql.count("COMMIT;") == 1
+    assert "INSERT" not in countries.render_sql({"video000001": []})
+
+
+def test_sql_refuses_a_value_that_is_not_a_video_id():
+    with pytest.raises(SystemExit):
+        countries.render_sql({"'); DROP --": ["DE"]})
