@@ -1,9 +1,15 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const reportError = vi.hoisted(() => vi.fn());
 vi.mock("../lib/sentry", () => ({ reportError }));
+// Whether lib/preloadError has started its automatic reload of this page.
+const preload = vi.hoisted(() => ({
+  isReloadPending: vi.fn(() => false),
+  RELOAD_PENDING_MS: 10_000,
+}));
+vi.mock("../lib/preloadError", () => preload);
 
 import { ErrorBoundary } from "./ErrorBoundary";
 
@@ -30,6 +36,8 @@ afterAll(() => {
 
 beforeEach(() => {
   reloadMock.mockClear();
+  reportError.mockClear();
+  preload.isReloadPending.mockReturnValue(false);
   // React logs a render error to console.error in addition to our
   // componentDidCatch; silence both so the test output stays clean.
   consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -37,7 +45,13 @@ beforeEach(() => {
 
 afterEach(() => {
   consoleError.mockRestore();
+  vi.useRealTimers();
 });
+
+function ownCrashLogs(): unknown[][] {
+  const calls = consoleError.mock.calls as unknown[][];
+  return calls.filter((call) => call[0] === "Unhandled render error:");
+}
 
 describe("ErrorBoundary", () => {
   it("renders its children when nothing throws", () => {
@@ -80,6 +94,62 @@ describe("ErrorBoundary", () => {
     const [error, extra] = reportError.mock.calls[0]!;
     expect((error as Error).message).toBe("kaboom");
     expect(extra).toEqual({ componentStack: expect.stringContaining("Boom") });
+  });
+
+  // A page whose file failed to load is already being reloaded by
+  // lib/preloadError. The render error that the same failure causes (a second
+  // stylesheet, or its script) must not flash the crash
+  // screen or go to Sentry in the moment before the new page arrives.
+  describe("while an automatic reload is under way", () => {
+    it("keeps the loading screen up and reports nothing", () => {
+      preload.isReloadPending.mockReturnValue(true);
+      render(
+        <ErrorBoundary>
+          <Boom />
+        </ErrorBoundary>,
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByRole("status", { name: /loading/i })).toBeInTheDocument();
+      expect(reportError).not.toHaveBeenCalled();
+      expect(ownCrashLogs()).toHaveLength(0);
+    });
+
+    it("shows the Reload button and reports the crash if the reload never came", () => {
+      vi.useFakeTimers();
+      preload.isReloadPending.mockReturnValue(true);
+      render(
+        <ErrorBoundary>
+          <Boom />
+        </ErrorBoundary>,
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      // The page is still here: the reload did not happen.
+      preload.isReloadPending.mockReturnValue(false);
+      act(() => {
+        vi.advanceTimersByTime(preload.RELOAD_PENDING_MS);
+      });
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /reload/i })).toBeInTheDocument();
+      expect(reportError).toHaveBeenCalledTimes(1);
+      expect((reportError.mock.calls[0]![0] as Error).message).toBe("kaboom");
+      expect(ownCrashLogs()).toHaveLength(1);
+    });
+
+    it("stops waiting when it is unmounted", () => {
+      vi.useFakeTimers();
+      preload.isReloadPending.mockReturnValue(true);
+      const view = render(
+        <ErrorBoundary>
+          <Boom />
+        </ErrorBoundary>,
+      );
+      view.unmount();
+      act(() => {
+        vi.advanceTimersByTime(preload.RELOAD_PENDING_MS);
+      });
+      expect(reportError).not.toHaveBeenCalled();
+    });
   });
 
   it("hard-reloads the page when the Reload CTA is clicked", () => {

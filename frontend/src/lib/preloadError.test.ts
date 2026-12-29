@@ -1,8 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _resetChunkReloadGuard,
+  holdAutoReload,
   installPreloadErrorHandler,
+  isReloadPending,
   prefetchQuietly,
+  RELOAD_PENDING_MS,
 } from "./preloadError";
 
 // The sessionStorage key the guard persists its reload budget under. Kept in
@@ -58,10 +61,11 @@ afterEach(() => {
 });
 
 describe("preloadError handler", () => {
-  it("reloads once, records the budget, and cancels the event on the first error", () => {
+  it("reloads once, records the budget, and does not cancel the first error", () => {
     const event = firePreloadError();
     expect(reloadMock).toHaveBeenCalledTimes(1);
-    expect(event.defaultPrevented).toBe(true);
+    // Cancelled, Vite would load the page without its stylesheet.
+    expect(event.defaultPrevented).toBe(false);
     expect(readGuard()).toEqual({ n: 1, at: T0 });
   });
 
@@ -71,10 +75,48 @@ describe("preloadError handler", () => {
 
     // A second failure within the incident window has exhausted the budget:
     // no reload, and the event is left to propagate (Vite rethrows -> boundary).
-    vi.setSystemTime(T0 + 3_000);
+    // It comes after the reload had its time, so it is a failure of the
+    // reloaded page (or the reload never happened), not a sibling file.
+    vi.setSystemTime(T0 + RELOAD_PENDING_MS + 3_000);
     const second = firePreloadError();
     expect(reloadMock).toHaveBeenCalledTimes(1);
     expect(second.defaultPrevented).toBe(false);
+  });
+
+  // Vite reports every failed file of a page with its own event, one after the
+  // other in the same tick (a page has several stylesheets). The first event
+  // starts the reload. The files after it belong to the same failure: before,
+  // the second one reached an ErrorBoundary that knew nothing of the reload,
+  // so it flashed the crash screen and reported to Sentry during it
+  // (SOUND-CLASH-FRONTEND-3, 2026-12-26: "Unable to preload CSS ...
+  // ConfirmDialog", the second stylesheet of the host console).
+  it("handles every failed file of one page load with a single reload", () => {
+    const first = firePreloadError(); // Skeleton.css
+    const second = firePreloadError(); // ConfirmDialog.css, same tick
+    const third = firePreloadError();
+    expect(first.defaultPrevented).toBe(false);
+    expect(second.defaultPrevented).toBe(false);
+    expect(third.defaultPrevented).toBe(false);
+    expect(reloadMock).toHaveBeenCalledTimes(1);
+    expect(readGuard()).toEqual({ n: 1, at: T0 });
+  });
+
+  it("says a reload is under way, and stops saying so if the page is still here", () => {
+    expect(isReloadPending()).toBe(false);
+    firePreloadError();
+    expect(isReloadPending()).toBe(true);
+    vi.setSystemTime(T0 + RELOAD_PENDING_MS - 1);
+    expect(isReloadPending()).toBe(true);
+    vi.setSystemTime(T0 + RELOAD_PENDING_MS);
+    expect(isReloadPending()).toBe(false);
+  });
+
+  it("does not say a reload is under way when it did not start one", () => {
+    vi.spyOn(window.Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage disabled");
+    });
+    firePreloadError();
+    expect(isReloadPending()).toBe(false);
   });
 
   it("resets the budget after the incident window (a later deploy)", () => {
@@ -108,6 +150,35 @@ describe("preloadError handler", () => {
     installPreloadErrorHandler();
     const reRegistrations = addSpy.mock.calls.filter(([type]) => type === "vite:preloadError");
     expect(reRegistrations).toHaveLength(0);
+  });
+});
+
+// The host console plays the music. Nothing may reload it by itself: a failed
+// download of an analytics file a moment after the page loaded must not stop
+// the song. While the console holds automatic reloads, a failed file is left
+// to its own caller (the analytics loaders catch their failure; a page file
+// reaches the ErrorBoundary, which offers the Reload button).
+describe("holdAutoReload", () => {
+  it("stops automatic reloads while held and leaves the event alone", () => {
+    const release = holdAutoReload();
+    const event = firePreloadError();
+    expect(reloadMock).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(readGuard()).toBeNull();
+    expect(isReloadPending()).toBe(false);
+    release();
+  });
+
+  it("gives the recovery back when released, and only once per hold", () => {
+    const releaseA = holdAutoReload();
+    const releaseB = holdAutoReload();
+    releaseA();
+    releaseA(); // a second call of the same release must not free B's hold
+    firePreloadError();
+    expect(reloadMock).not.toHaveBeenCalled();
+    releaseB();
+    firePreloadError();
+    expect(reloadMock).toHaveBeenCalledTimes(1);
   });
 });
 
