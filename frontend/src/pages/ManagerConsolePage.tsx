@@ -123,6 +123,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     handlePlayerPlaying,
     handlePlayerError,
     handleStartStall,
+    handleStartNudge,
     handleEarlyPause,
     handleRecoveryTap,
     livePlayer,
@@ -445,7 +446,8 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
             onPlaying={handlePlayerPlaying}
             onError={(code, videoId) => handlePlayerError(code, videoId, currentSong)}
             onStartStall={(info) => handleStartStall(info, currentSong)}
-            onEarlyPause={(ms) => handleEarlyPause(ms, currentSong)}
+            onStartNudge={(info) => handleStartNudge(info, currentSong)}
+            onEarlyPause={(ms, focus) => handleEarlyPause(ms, focus, currentSong)}
             onRecoveryTap={handleRecoveryTap}
             idleLabel={idleLabel}
             controls

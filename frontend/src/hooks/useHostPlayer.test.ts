@@ -16,6 +16,7 @@ function makeTrace() {
     loadIssued: vi.fn(),
     playing: vi.fn(),
     buzzed: vi.fn(),
+    nudged: vi.fn(),
     fail: vi.fn(),
   };
 }
@@ -28,6 +29,7 @@ function makePlayerHandle() {
     resumeIfPaused: vi.fn(),
     stop: vi.fn(),
     loadedFraction: vi.fn(() => 0.25),
+    playerState: vi.fn((): number | null => 2),
   };
   return handle satisfies YouTubePlayerHandle;
 }
@@ -288,6 +290,66 @@ describe("song signal for the phones and the Display", () => {
       h.result.current.handlePlayerPlaying("statechange");
       expect(h.traces[0]!.playing).toHaveBeenCalledTimes(1);
       expect(h.traces[1]!.playing).toHaveBeenCalledExactlyOnceWith("statechange");
+    });
+
+    it("tells the span the load's start point and the state it was issued over", () => {
+      const h = setup();
+      nextRound(h);
+      expect(h.traces[0]!.loadIssued).toHaveBeenCalledExactlyOnceWith({
+        startSeconds: 15,
+        prevState: 2,
+      });
+    });
+
+    it("counts a stuck start's nudges on the span, also after the 8 s timeout", () => {
+      vi.useFakeTimers();
+      const h = setup();
+      nextRound(h);
+      const nudge = {
+        phase: "nudge" as const,
+        step: "play" as const,
+        attempt: 1,
+        trigger: "auto" as const,
+        msAfterLoad: 3000,
+        aheadSeconds: 20,
+        state: 3,
+        videoId: next.youtube_id,
+      };
+      act(() => h.result.current.handleStartNudge(nudge, null));
+      expect(h.traces[0]!.nudged).toHaveBeenCalledTimes(1);
+      act(() => void vi.advanceTimersByTime(8000));
+      act(() =>
+        h.result.current.handleStartNudge(
+          { ...nudge, step: "pause_play", attempt: 2, trigger: "tap" },
+          null,
+        ),
+      );
+      expect(h.traces[0]!.nudged).toHaveBeenCalledTimes(2);
+      // The start that followed is logged, not counted as another nudge.
+      act(() =>
+        h.result.current.handleStartNudge(
+          {
+            phase: "recovered",
+            step: "pause_play",
+            attempt: 2,
+            trigger: "tap",
+            msAfterLoad: 12_400,
+            msAfterNudge: 300,
+            videoId: next.youtube_id,
+          },
+          null,
+        ),
+      );
+      expect(h.traces[0]!.nudged).toHaveBeenCalledTimes(2);
+      expect(log).toHaveBeenLastCalledWith("info", "yt_stuck_start", {
+        phase: "recovered",
+        step: "pause_play",
+        attempt: "2",
+        trigger: "tap",
+        game_code: "ABCDEF",
+        ms_after_load: "12400",
+        ms_after_nudge: "300",
+      });
     });
 
     it("tells the span about a buzz in the round being started", () => {

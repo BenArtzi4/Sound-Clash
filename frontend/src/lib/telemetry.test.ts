@@ -434,6 +434,47 @@ describe("telemetry (enabled)", () => {
     });
   });
 
+  describe("what a load was (start point, previous state) and its nudges", () => {
+    it("records the start point and the state the load was issued over", async () => {
+      await enable();
+      const i = spanCount();
+      const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      song.loadIssued({ startSeconds: 41, prevState: 2 });
+      const parent = spansFrom(i)[0];
+      expect(parent.setAttribute).toHaveBeenCalledWith("start_seconds", 41);
+      expect(parent.setAttribute).toHaveBeenCalledWith("prev_state", 2);
+    });
+
+    it("records a start point of 0, and leaves out a state the player could not give", async () => {
+      await enable();
+      const i = spanCount();
+      const song = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      song.loadIssued({ startSeconds: 0, prevState: null });
+      const parent = spansFrom(i)[0];
+      expect(parent.setAttribute).toHaveBeenCalledWith("start_seconds", 0);
+      expect(parent.setAttribute).not.toHaveBeenCalledWith("prev_state", expect.anything());
+    });
+
+    it("counts the nudges of a stuck start, and says nothing when there were none", async () => {
+      await enable();
+      const i = spanCount();
+      const nudged = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      nudged.loadIssued({ startSeconds: 41, prevState: 1 });
+      nudged.rpcDone({ roundNumber: 3 });
+      nudged.nudged();
+      nudged.nudged();
+      nudged.playing("statechange");
+      expect(spansFrom(i)[0].setAttribute).toHaveBeenCalledWith("nudges", 2);
+
+      const j = spanCount();
+      const healthy = tele.startSongStart({ game_code: "ABC", pick_path: "peek" });
+      healthy.loadIssued({ startSeconds: 41, prevState: 1 });
+      healthy.rpcDone({ roundNumber: 4 });
+      healthy.playing("statechange");
+      expect(spansFrom(j)[0].setAttribute).not.toHaveBeenCalledWith("nudges", expect.anything());
+    });
+  });
+
   describe("buzz_before_playing", () => {
     it("is false when the song plays before any buzz", async () => {
       await enable();
