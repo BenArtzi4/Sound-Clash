@@ -41,6 +41,18 @@ vi.mock("../hooks/useManagerActions", () => ({
   extendGameDirect: vi.fn(),
 }));
 
+// The hold the console takes on automatic page reloads (lib/preloadError.ts).
+// The handler itself has its own tests; here it is only "taken while the
+// console is open, given back when it closes".
+const autoReload = vi.hoisted(() => {
+  const release = vi.fn();
+  return { release, hold: vi.fn(() => release) };
+});
+vi.mock("../lib/preloadError", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/preloadError")>()),
+  holdAutoReload: autoReload.hold,
+}));
+
 vi.mock("../hooks/useSelectNextSong", () => ({
   selectNextSongDirect: vi.fn(),
 }));
@@ -64,6 +76,7 @@ const telemetry = vi.hoisted(() => {
     loadIssued: vi.fn(),
     playing: vi.fn(),
     buzzed: vi.fn(),
+    nudged: vi.fn(),
     fail: vi.fn(),
   };
   return {
@@ -98,6 +111,7 @@ interface MockHandle {
   resumeIfPaused: ReturnType<typeof vi.fn>;
   stop: ReturnType<typeof vi.fn>;
   loadedFraction: ReturnType<typeof vi.fn>;
+  playerState: ReturnType<typeof vi.fn>;
 }
 
 function makeMockHandle(): MockHandle {
@@ -108,6 +122,7 @@ function makeMockHandle(): MockHandle {
     resumeIfPaused: vi.fn(),
     stop: vi.fn(),
     loadedFraction: vi.fn(() => 0),
+    playerState: vi.fn(() => 1),
   };
 }
 
@@ -126,9 +141,24 @@ type StartStall = (info: {
   loadedFraction: number;
   retried: boolean;
   videoId: string | null;
+  aheadSeconds: number;
+  nudges: number;
 }) => void;
 let onStartStallHandlers: Array<StartStall | undefined> = [];
-let onEarlyPauseHandlers: Array<((msAfterStart: number) => void) | undefined> = [];
+type EarlyPause = (msAfterStart: number, focus: "player" | "page") => void;
+let onEarlyPauseHandlers: Array<EarlyPause | undefined> = [];
+type StartNudge = (info: {
+  phase: "nudge" | "recovered";
+  step: "play" | "pause_play";
+  attempt: number;
+  trigger: "auto" | "tap";
+  msAfterLoad: number;
+  msAfterNudge?: number;
+  aheadSeconds?: number;
+  state?: number;
+  videoId: string | null;
+}) => void;
+let onStartNudgeHandlers: Array<StartNudge | undefined> = [];
 // The idleLabel each player was last rendered with (shown over an empty player).
 let idleLabels: Array<string | undefined> = [];
 // Each player's last `controls` / `holdPlayback` props (the host's buttons).
@@ -150,7 +180,8 @@ interface MockPlayerProps {
   onPlaying?: (d: "statechange" | "poll") => void;
   onError?: (code: number, videoId: string | null) => void;
   onStartStall?: StartStall;
-  onEarlyPause?: (msAfterStart: number) => void;
+  onStartNudge?: StartNudge;
+  onEarlyPause?: EarlyPause;
   onRecoveryTap?: (kind: "blocked" | "stalled" | "from-start") => void;
   testId?: string;
   idleLabel?: string;
@@ -174,6 +205,7 @@ vi.mock("../components/YouTubePlayer", async (importOriginal) => {
       onErrorHandlers.push(props.onError);
       onStartStallHandlers.push(props.onStartStall);
       onEarlyPauseHandlers.push(props.onEarlyPause);
+      onStartNudgeHandlers.push(props.onStartNudge);
       idleLabels.push(props.idleLabel);
     }
     const idx = idxRef.current;
@@ -186,6 +218,7 @@ vi.mock("../components/YouTubePlayer", async (importOriginal) => {
     onErrorHandlers[idx] = props.onError;
     onStartStallHandlers[idx] = props.onStartStall;
     onEarlyPauseHandlers[idx] = props.onEarlyPause;
+    onStartNudgeHandlers[idx] = props.onStartNudge;
     idleLabels[idx] = props.idleLabel;
     playerControls[idx] = props.controls;
     playerRecoveryTaps[idx] = props.onRecoveryTap;
@@ -289,6 +322,7 @@ beforeEach(() => {
   onErrorHandlers = [];
   onStartStallHandlers = [];
   onEarlyPauseHandlers = [];
+  onStartNudgeHandlers = [];
   idleLabels = [];
   playerControls = [];
   playerHold = [];
@@ -343,6 +377,20 @@ describe("ManagerConsolePage", () => {
     renderConsole();
     expect(screen.getByText(/you're not the host of this game/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /back to home/i })).toBeInTheDocument();
+  });
+
+  // The console plays the song. A file that fails to load in the background
+  // (the analytics files load a moment after the page) must never reload it.
+  it("holds off automatic page reloads for as long as it is open", () => {
+    // The page of the test before this one is unmounted after this file's
+    // afterEach has cleared the mocks, so its release is still counted here.
+    autoReload.hold.mockClear();
+    autoReload.release.mockClear();
+    const view = renderConsole();
+    expect(autoReload.hold).toHaveBeenCalledTimes(1);
+    expect(autoReload.release).not.toHaveBeenCalled();
+    view.unmount();
+    expect(autoReload.release).toHaveBeenCalledTimes(1);
   });
 
   it("renders connecting state while subscribing", () => {
@@ -3116,6 +3164,8 @@ describe("ManagerConsolePage", () => {
         loadedFraction: 0,
         retried: true,
         videoId: "vid1aaaaaaa",
+        aheadSeconds: 0,
+        nudges: 0,
       }),
     );
     expect(telemetry.log).toHaveBeenCalledWith("warn", "yt_live_stall", {
@@ -3124,6 +3174,8 @@ describe("ManagerConsolePage", () => {
       state: "-1",
       loaded_fraction: "0",
       retried: "true",
+      ahead_s: "0",
+      nudges: "0",
       youtube_id: "vid1aaaaaaa",
       song_id: "song-1",
       title: "First",
@@ -3144,6 +3196,8 @@ describe("ManagerConsolePage", () => {
         loadedFraction: 0,
         retried: true,
         videoId: "vid1aaaaaaa",
+        aheadSeconds: 0,
+        nudges: 0,
       }),
     );
     const scanned = telemetry.log.mock.calls.filter((c) =>
@@ -3175,6 +3229,8 @@ describe("ManagerConsolePage", () => {
         loadedFraction: 0.2,
         retried: false,
         videoId: "vid1aaaaaaa",
+        aheadSeconds: 1.5,
+        nudges: 0,
       }),
     );
     act(() =>
@@ -3183,6 +3239,8 @@ describe("ManagerConsolePage", () => {
         loadedFraction: 0,
         retried: false,
         videoId: "vid1aaaaaaa",
+        aheadSeconds: 0,
+        nudges: 0,
       }),
     );
     expect(telemetry.log).toHaveBeenCalledWith("warn", "yt_live_stall", expect.anything());
@@ -3191,11 +3249,67 @@ describe("ManagerConsolePage", () => {
 
   it("logs an early pause with its song", async () => {
     await setupPlayingRound();
-    act(() => onEarlyPauseHandlers[0]?.(300));
+    act(() => onEarlyPauseHandlers[0]?.(300, "player"));
     expect(telemetry.log).toHaveBeenCalledWith("warn", "yt_live_stall", {
       kind: "early_pause",
       game_code: "ABCDEF",
       ms_after_start: "300",
+      focus: "player",
+      youtube_id: "vid1aaaaaaa",
+      song_id: "song-1",
+      title: "First",
+      artist: "A",
+    });
+  });
+
+  it("logs a stuck start's nudge and the start that followed, and counts the nudge on the span", async () => {
+    await setupPlayingRound();
+    telemetry.handle.nudged.mockClear();
+    act(() =>
+      onStartNudgeHandlers[0]?.({
+        phase: "nudge",
+        step: "pause_play",
+        attempt: 1,
+        trigger: "auto",
+        msAfterLoad: 3000,
+        aheadSeconds: 19.6,
+        state: 3,
+        videoId: "vid1aaaaaaa",
+      }),
+    );
+    expect(telemetry.log).toHaveBeenCalledWith("warn", "yt_stuck_start", {
+      phase: "nudge",
+      step: "pause_play",
+      attempt: "1",
+      trigger: "auto",
+      game_code: "ABCDEF",
+      ms_after_load: "3000",
+      ahead_s: "19.6",
+      state: "3",
+      youtube_id: "vid1aaaaaaa",
+      song_id: "song-1",
+      title: "First",
+      artist: "A",
+    });
+    act(() =>
+      onStartNudgeHandlers[0]?.({
+        phase: "recovered",
+        step: "pause_play",
+        attempt: 1,
+        trigger: "auto",
+        msAfterLoad: 3400,
+        msAfterNudge: 400,
+        videoId: "vid1aaaaaaa",
+      }),
+    );
+    expect(telemetry.log).toHaveBeenCalledWith("info", "yt_stuck_start", {
+      phase: "recovered",
+      step: "pause_play",
+      attempt: "1",
+      trigger: "auto",
+      game_code: "ABCDEF",
+      ms_after_load: "3400",
+      ms_after_nudge: "400",
       youtube_id: "vid1aaaaaaa",
       song_id: "song-1",
       title: "First",

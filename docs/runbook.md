@@ -60,6 +60,33 @@ Players auto-recover on their next navigation — no blank screens. (There is
 still one exception: an anon-key/URL rotation, §3.3, changes config that a
 running session can't pick up without a refresh.)
 
+The same recovery runs when a page's files fail for another reason (a short
+network failure, or the browser cancelling the downloads of a page it is
+leaving): no deploy is needed for it. Two rules since December 2026:
+
+- **One reload per failure.** The first failed file starts the reload; failures
+  of other imports after it (the analytics files, for example) start nothing for
+  10 s
+  (`RELOAD_PENDING_MS`). No event is cancelled, because Vite would then render
+  the page without its stylesheets. The import rejects instead, and the
+  `ErrorBoundary` keeps the loading screen up for that time instead of showing
+  "Something went wrong" and reporting to Sentry. If the page is still there
+  after 10 s, the error is shown and reported.
+- **The host console, once open, never reloads by itself** (`holdAutoReload`,
+  taken while `ManagerConsolePage` is mounted). It plays the song, and the
+  analytics files that load a moment after the page use the same Vite loader. A
+  console file that fails while the console is still opening gives the one
+  normal reload. The hold ends when the next page has loaded, so a page opened
+  straight from the console whose files fail shows the Reload button.
+
+Reading Sentry issue SOUND-CLASH-FRONTEND-3 ("Unable to preload CSS ..."): the
+build tells the case, not the file. On a build from before this rule it can be
+the double report it removes. On a later build it is a real failure: the reload
+did not help or did not come within 10 s, `sessionStorage` is blocked, or the
+page was opened from the host console. The name is only the first file that
+failed; Vite skips files it already asked for, so it need not be the page's
+first stylesheet.
+
 ### 1.3 Database migrations
 
 Migrations are NOT auto-applied. Apply only the new file, from a checkout linked to the production project (`supabase link`), with an absolute path:

@@ -32,6 +32,7 @@ import { useHostPlayer } from "../hooks/useHostPlayer";
 import { useScoring } from "../hooks/useScoring";
 import { useSetlistProgress } from "../hooks/useSetlistProgress";
 import { forgetFinishedGame, getFinishedGameStart, parseRecoveryHash } from "../lib/managerToken";
+import { holdAutoReload } from "../lib/preloadError";
 import {
   ARTIST_POINTS,
   BONUS_POINTS,
@@ -47,6 +48,9 @@ const LAPTOP_LAYOUT = "(min-width: 1024px)";
 
 export function ManagerConsolePage() {
   const { gameCode = "" } = useParams<{ gameCode: string }>();
+  // This page plays the song, so once it is open nothing may reload it by
+  // itself: a background file that fails to load is just left out.
+  useEffect(() => holdAutoReload(), []);
   return <ManagerConsole key={gameCode} gameCode={gameCode} />;
 }
 
@@ -123,6 +127,7 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
     handlePlayerPlaying,
     handlePlayerError,
     handleStartStall,
+    handleStartNudge,
     handleEarlyPause,
     handleRecoveryTap,
     livePlayer,
@@ -445,7 +450,8 @@ function ManagerConsole({ gameCode }: { gameCode: string }) {
             onPlaying={handlePlayerPlaying}
             onError={(code, videoId) => handlePlayerError(code, videoId, currentSong)}
             onStartStall={(info) => handleStartStall(info, currentSong)}
-            onEarlyPause={(ms) => handleEarlyPause(ms, currentSong)}
+            onStartNudge={(info) => handleStartNudge(info, currentSong)}
+            onEarlyPause={(ms, focus) => handleEarlyPause(ms, focus, currentSong)}
             onRecoveryTap={handleRecoveryTap}
             idleLabel={idleLabel}
             controls

@@ -107,7 +107,7 @@ jobs:
           else
             end_ns=$(( $(date -u +%s) * 1000000000 ))
             start_ns=$(( end_ns - LOOKBACK_DAYS * 86400 * 1000000000 ))
-            Q='{service_name="sound-clash-web", kind="log"} |~ "message=yt_(player|preload)_error" | logfmt | line_format "{{.timestamp}}\t{{.message}}\t{{.context_code}}\t{{.context_youtube_id}}\t{{.context_title}}\t{{.context_artist}}\t{{.context_game_code}}\t{{.page_url}}"'
+            Q='{service_name="sound-clash-web", kind="log"} |~ "message=yt_(player|preload)_error" != "HeadlessChrome" | logfmt | line_format "{{.timestamp}}\t{{.message}}\t{{.context_code}}\t{{.context_youtube_id}}\t{{.context_title}}\t{{.context_artist}}\t{{.context_game_code}}\t{{.page_url}}"'
             if lresp=$(curl -sS --fail-with-body --max-time 60 --retry 3 --retry-delay 10 --retry-all-errors \
               -G "$LOKI_URL/loki/api/v1/query_range" \
               -u "$LOKI_USER:$LOKI_TOKEN" \

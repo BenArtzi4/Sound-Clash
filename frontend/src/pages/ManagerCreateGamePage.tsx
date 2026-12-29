@@ -307,7 +307,8 @@ export function ManagerCreateGamePage() {
   // the page. Only the code: Pick artists' names are read when it opens.
   useEffect(() => {
     void loadHostCountry();
-    void import("./ManagerConsolePage");
+    // A failure reloads the page (lib/preloadError); nobody awaits this import.
+    import("./ManagerConsolePage").catch(() => undefined);
     return whenIdle(() => {
       void prefetchQuietly(loadSetlistPanel);
       void prefetchQuietly(loadArtistTab);
